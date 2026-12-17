@@ -1,0 +1,35 @@
+Skydive Voice 0.2    /    Mac 安装与使用
+
+自动朗读 Skydive 的新回复。中文读普通话，英文读英语，中英文混合时按原文分段朗读。
+
+一、安装
+
+1. 在 macOS 15 或更高版本上打开磁盘映像，把 Skydive Voice 拖进 Applications（应用程序）。
+2. 弹出磁盘映像，从“应用程序”打开 Skydive Voice。如果已有旧版在读屏，请先暂停旧版。
+3. 这是临时签名、未经 Apple 公证的预览版。首次打开可能受 macOS 限制。请核对下载来源和 SHA-256，再按 Apple 的说明操作。若系统提示恶意软件或文件损坏，请停止使用。
+
+下载与校验值
+https://github.com/Ben-Jianming/skydive-voice/releases/tag/v0.2
+
+Apple 关于安全打开 App 的说明
+https://support.apple.com/zh-cn/102445
+
+二、开始朗读
+
+1. 首次打开时读屏暂停。点“试听中文”检查声音，无需录屏权限。系统语音无需 Python 和模型。
+2. 打开 Skydive，在 Skydive Voice 点“开始读屏”。如有提示，请自行在“系统设置”→“隐私与安全性”→“屏幕与系统音频录制”中允许这个应用录屏，按提示重新打开，再点“开始读屏”。
+3. 等应用显示“正在等待新回复”后，再让 Skydive 显示一条新回复。启动前就有的气泡通常不会重读。
+4. “停止朗读”清空队列。“暂停读屏”同时停止捕获。隐藏窗口后，可从菜单栏重新打开或退出。
+
+三、可选的 Serena 中文语音
+
+安装包不含 Python 或模型，也不会在后台下载。Serena 适用于 Apple 芯片和 macOS 26 或更高版本，需另行配置可信的本地环境。安装版会在当前用户的以下目录查找 venv 和 model。
+
+~/Library/Application Support/Skydive Voice/runtime
+
+配置或复用已有环境
+https://github.com/Ben-Jianming/skydive-voice/blob/main/Docs/SERENA.md
+
+配置完成后打开“Serena · 本机中文”，选择“仅本次启用”。静默预热后，绿色状态表示模型已就绪。空闲 90 秒或持续内存紧张时会释放模型。英文和混合句继续使用系统语音。
+
+识别和合成均在本机完成。Skydive Voice 不保存截图或朗读记录。本项目独立开发，与 Skydive 无隶属关系。

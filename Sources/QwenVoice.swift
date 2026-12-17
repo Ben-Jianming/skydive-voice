@@ -2,9 +2,12 @@ import Foundation
 
 enum VoiceFailure: Error, Equatable {
     case model, access, packages, isolation, unavailable, timeout, protocolError, audio, playback, input
+    case unsupported, setup
 
     var description: String {
         switch self {
+        case .unsupported: return "Serena 需要 Apple 芯片和 macOS 26 或更高版本"
+        case .setup: return "尚未配置 Serena，请查看「使用说明」"
         case .model: return "未找到完整的 6-bit 模型或校验失败"
         case .access: return "无法读取模型，请检查文件和所在文件夹的访问权限"
         case .packages: return "本机 Python 环境不完整或版本不符"
@@ -20,6 +23,8 @@ enum VoiceFailure: Error, Equatable {
 
 // Production has no host, URL, interpreter, speaker, file or command setting.
 struct WorkerConfig: Sendable {
+    static let distributionID = "io.github.ben-jianming.SkydiveVoice"
+
     let python: URL
     let script: URL
     let profile: URL
@@ -45,24 +50,40 @@ struct WorkerConfig: Sendable {
         }
     }
 
-    static func installed() throws -> WorkerConfig {
-        #if !arch(arm64)
-        throw VoiceFailure.packages
-        #else
-        guard #available(macOS 26, *),
-              let resources = Bundle.main.resourceURL else { throw VoiceFailure.packages }
-        // .runtime/builds/Voice.<nonce>/Skydive Voice.app
-        let build = Bundle.main.bundleURL.deletingLastPathComponent()
+    // Moving the downloaded app must never select an interpreter next to it.
+    // Only a project build may use its original private .runtime directory.
+    static func runtimeRoot(id: String?, app: URL, support: URL?) throws -> URL {
+        if id == distributionID {
+            guard let support, support.isFileURL else { throw VoiceFailure.access }
+            return support.appendingPathComponent("Skydive Voice/runtime", isDirectory: true)
+        }
+        let build = app.deletingLastPathComponent()
         let root = build.deletingLastPathComponent().deletingLastPathComponent()
-        guard build.lastPathComponent.hasPrefix("Voice."),
+        guard id == "local.skydive-voice.preview.v02", app.isFileURL,
+              build.lastPathComponent.hasPrefix("Voice."),
               build.deletingLastPathComponent().lastPathComponent == "builds",
               root.lastPathComponent == ".runtime" else { throw VoiceFailure.packages }
+        return root
+    }
+
+    static func installed() throws -> WorkerConfig {
+        #if !arch(arm64)
+        throw VoiceFailure.unsupported
+        #else
+        guard #available(macOS 26, *) else { throw VoiceFailure.unsupported }
+        guard let resources = Bundle.main.resourceURL else { throw VoiceFailure.packages }
+        let files = FileManager.default
+        let id = Bundle.main.bundleIdentifier
+        let root = try runtimeRoot(id: id, app: Bundle.main.bundleURL,
+            support: files.urls(for: .applicationSupportDirectory, in: .userDomainMask).first)
+        if id == distributionID && !files.fileExists(atPath: root.path) {
+            throw VoiceFailure.setup
+        }
         let package = resources.appendingPathComponent("Qwen")
         let config = WorkerConfig(
             python: root.appendingPathComponent("venv/bin/python3.11"),
             script: package.appendingPathComponent("worker.py"),
             profile: package.appendingPathComponent("offline.sb"), root: root)
-        let files = FileManager.default
         guard files.isExecutableFile(atPath: "/usr/bin/sandbox-exec"),
               files.isReadableFile(atPath: config.profile.path),
               files.isReadableFile(atPath: config.script.path)

@@ -6,23 +6,62 @@
 
 ## 准备环境
 
-在 Apple Silicon Mac 上使用 macOS 26 或更高版本、原生 arm64 CPython 3.11 以及系统自带的 `/usr/bin/sandbox-exec`。已验证的配置使用 16 GiB 统一内存。请为模型、依赖及临时文件预留至少 6 GB 磁盘空间。如果已在同一项目配置过 0.1 的环境和模型，可直接进入第 3 步。
+在 Apple Silicon Mac 上使用 macOS 26 或更高版本、原生 arm64 CPython 3.11 以及系统自带的 `/usr/bin/sandbox-exec`。已验证的配置使用 16 GiB 统一内存。请为模型、依赖及临时文件预留至少 6 GB 磁盘空间。
 
-先按快速开始构建应用。下方命令均在仓库根目录运行，适合全新目录。下载依赖和权重需要联网，建议先审阅清单。遇到版本或摘要不匹配时停止并核对来源，保留系统朗读。
+### 已有可用的本机环境
 
-### 1. 创建独立 Python 环境
-
-安装清单包含 43 个 wheel，总计约 108 MB。请使用空的 `.runtime/venv` 路径。
+继续使用源码项目版时，保留原有的 `.runtime/` 并直接进入第 3 步。若改用 DMG 安装版，可以在已配置 Serena 的**可信仓库根目录**运行以下命令，通过符号链接复用环境。该链接指向含 Python 程序的目录，请只使用本人安装并核验过的环境。如果目标路径已经存在，命令会停止。
 
 ```bash
 (
   set -eu
-  test ! -e .runtime/venv
-  python3.11 -m venv .runtime/venv
-  .runtime/venv/bin/python3.11 -m pip --isolated install \
+  home="$HOME/Library/Application Support/Skydive Voice"
+  test -x "$PWD/.runtime/venv/bin/python3.11"
+  test -f "$PWD/.runtime/model/model.safetensors"
+  test ! -e "$home/runtime"
+  test ! -L "$home/runtime"
+  mkdir -p "$home"
+  ln -s "$PWD/.runtime" "$home/runtime"
+)
+```
+
+请保留原项目与模型目录。安装版下次启用 Serena 时会使用该链接，可直接进入第 3 步。
+
+### 首次配置
+
+选择与应用匹配的一组路径，在同一终端窗口继续第 1、2 步。下载依赖和权重需要联网。先审阅清单，遇到版本或摘要不匹配时停止并核对来源，保留系统朗读。
+
+**DMG 安装版**已把应用拖入“应用程序”时，无需额外获取源码。
+
+```bash
+runtime="$HOME/Library/Application Support/Skydive Voice/runtime"
+qwen="/Applications/Skydive Voice.app/Contents/Resources/Qwen"
+```
+
+**源码项目版**先构建应用，在仓库根目录中设置路径。
+
+```bash
+runtime="$PWD/.runtime"
+qwen="$PWD/Qwen"
+```
+
+### 1. 创建独立 Python 环境
+
+安装清单包含 43 个 wheel，总计约 108 MB。请使用全新环境。
+
+```bash
+(
+  set -eu
+  umask 077
+  test -n "$runtime"
+  test -f "$qwen/requirements.lock"
+  test ! -e "$runtime/venv"
+  test ! -L "$runtime/venv"
+  python3.11 -m venv "$runtime/venv"
+  "$runtime/venv/bin/python3.11" -m pip --isolated install \
     --index-url https://pypi.org/simple --only-binary=:all: \
-    --require-hashes -r Qwen/requirements.lock
-  .runtime/venv/bin/python3.11 -m pip check
+    --require-hashes -r "$qwen/requirements.lock"
+  "$runtime/venv/bin/python3.11" -m pip check
 )
 ```
 
@@ -33,21 +72,24 @@
 ```bash
 (
   set -eu
+  umask 077
+  test -n "$runtime"
+  test -f "$qwen/model.sha256"
   revision=1c6c0ff58c43afa8df571facde2efa077efd85e2
   repo=mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit
-  mkdir .runtime/model
-  mkdir .runtime/model/speech_tokenizer
+  mkdir "$runtime/model"
+  mkdir "$runtime/model/speech_tokenizer"
   while read -r digest file; do
     curl --fail --location --retry 2 --proto '=https' --proto-redir '=https' \
-      --output ".runtime/model/$file" \
+      --output "$runtime/model/$file" \
       "https://huggingface.co/$repo/resolve/$revision/$file"
-  done < Qwen/model.sha256
-  cd .runtime/model
-  shasum -a 256 -c ../../Qwen/model.sha256
+  done < "$qwen/model.sha256"
+  cd "$runtime/model"
+  shasum -a 256 -c "$qwen/model.sha256"
 )
 ```
 
-应用只查找 `.runtime/venv/bin/python3.11` 和 `.runtime/model/`。请把应用保留在构建目录的原始位置，模型目录中不要添加其他文件、下载缓存或符号链接。
+应用只在对应的运行目录里查找 `venv/bin/python3.11` 和 `model/`。源码版应用应保留在构建目录中，安装版使用当前用户的应用程序支持目录。模型目录中不要添加其他文件、下载缓存或符号链接。
 
 ### 3. 先试听，再开始读屏
 

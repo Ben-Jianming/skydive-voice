@@ -162,6 +162,9 @@ struct Dashboard: View {
                 Image(systemName: "lock.fill").accessibilityHidden(true)
                 Text("仅在本机处理 · 不保存朗读记录")
                 Spacer()
+                if let guide = Bundle.main.url(forResource: "Guide", withExtension: "txt") {
+                    Button("使用说明") { NSWorkspace.shared.open(guide) }.buttonStyle(.link)
+                }
                 Button("退出") { NSApp.terminate(nil) }.buttonStyle(.link).keyboardShortcut("q")
             }.font(.callout).foregroundStyle(.secondary)
         }.padding(.horizontal, 24).padding(.top, 15).padding(.bottom, 22)

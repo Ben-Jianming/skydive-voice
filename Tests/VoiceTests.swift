@@ -81,6 +81,7 @@ struct VoiceTests {
 
     static func main() async {
         do {
+            try installLocations()
             try await routing()
             try await pipes()
             try await preloadLifecycle()
@@ -92,6 +93,32 @@ struct VoiceTests {
             print("FAIL \(error)")
             exit(1)
         }
+    }
+
+    private static func installLocations() throws {
+        let support = scratch.appendingPathComponent("用户/Library/Application Support")
+        let expected = support.appendingPathComponent("Skydive Voice/runtime")
+        let project = scratch.appendingPathComponent("Project/.runtime")
+        let localApp = project.appendingPathComponent("builds/Voice.xxxxxx/Skydive Voice.app")
+        let apps = scratch.appendingPathComponent("Applications/Skydive Voice.app")
+        let preview = "local.skydive-voice.preview.v02"
+        for app in [apps, localApp, scratch.appendingPathComponent("Downloads/改名.app")] {
+            let root = try WorkerConfig.runtimeRoot(id: WorkerConfig.distributionID, app: app, support: support)
+            check(root.path == expected.path, "DMG ignores neighboring runtimes")
+        }
+        let original = try WorkerConfig.runtimeRoot(id: preview, app: localApp, support: nil)
+        check(original.path == project.path, "preview keeps the project runtime")
+        let invalid: [(String?, URL, URL?)] = [
+            (preview, apps, support), (nil, localApp, support), ("unrecognized", localApp, support),
+            (WorkerConfig.distributionID, localApp, nil),
+        ]
+        for (id, app, location) in invalid {
+            do {
+                _ = try WorkerConfig.runtimeRoot(id: id, app: app, support: location)
+                check(false, "unknown location should not resolve")
+            } catch is VoiceFailure { check(true, "no runtime fallback to an untrusted path") }
+        }
+        check(!FileManager.default.fileExists(atPath: support.path), "lookup creates no files")
     }
 
     private static func routing() async throws {

@@ -1,31 +1,27 @@
 # Skydive Voice
 
-[查看 0.2 更新说明](https://github.com/Ben-Jianming/skydive-voice/releases/tag/v0.2) · [下载 0.2 源码 ZIP](https://github.com/Ben-Jianming/skydive-voice/archive/refs/tags/v0.2.zip) · [配置 Serena](Docs/SERENA.md)
+**[下载 Mac 安装包（DMG）](https://github.com/Ben-Jianming/skydive-voice/releases/download/v0.2/Skydive-Voice-0.2-macOS-universal.dmg)** · [0.2 更新说明与校验值](https://github.com/Ben-Jianming/skydive-voice/releases/tag/v0.2) · [配置 Serena](Docs/SERENA.md)
 
 **让 Mac 自动朗读 Skydive 的新回复。** 中文读普通话，英文读英语，混合句按原文顺序切换。气泡出现后无需点选文字。
 
 A macOS menu bar app that reads new Skydive reply bubbles aloud in Mandarin and English. Recognition and speech run locally. No API key is required.
 
-这是独立开发的非官方工具。当前为 **0.2 源码预览版**，默认使用 macOS 语音。开启可选的 Serena 后，应用会自动在本机加载中文语音模型并静默预热。
+这是独立开发的非官方工具。当前为 **0.2 预览版**，默认使用 macOS 语音。开启可选的 Serena 后，应用会自动在本机加载中文语音模型并静默预热。
 
 ## 快速开始
 
-需要 macOS 15 或更高版本、带 macOS SDK 的 Swift 6 开发工具以及可用的 macOS 中文和英文语音。使用系统语音无需 Python 环境或模型。
+需要 macOS 15 或更高版本和可用的中文、英文系统语音。DMG 包含 Apple 芯片和 Intel 两种架构。使用系统语音无需开发工具、Python 或额外模型。
 
-如果下载了源码 ZIP，解压后在包含 `build.sh` 的目录中运行 `/bin/bash build.sh` 即可。首次使用 Git 获取源码时，运行以下命令。
+打开 DMG，把 **Skydive Voice** 拖到 **Applications（应用程序）**，弹出磁盘映像。首次使用前请先暂停其他版本的读屏。
 
-```bash
-git clone https://github.com/Ben-Jianming/skydive-voice.git
-cd skydive-voice
-/bin/bash build.sh
-```
+> **签名说明**　安装版使用临时签名，未经 Apple 公证。请核对发布页的 SHA-256。若 macOS 提示无法验证开发者，请先阅读 [Apple 安全打开 App 指南](https://support.apple.com/zh-cn/102445)，仅在确信来源和完整性时自行决定是否打开。若提示文件损坏或含有恶意软件，请停止使用。
 
-脚本会在 `.runtime/builds/` 下创建独立目录，打印新应用的完整路径。它使用本机临时签名，不会启动应用、覆盖旧版或下载依赖。0.2 使用独立的应用标识，macOS 可能要求重新授权。升级时可沿用同一项目下的本机环境和模型。
-
-1. 在 Finder 中打开构建得到的 **Skydive Voice.app**。启动时读屏处于暂停状态。点 **试听中文** 可以先检查声音，无需录屏权限。
+1. 在“应用程序”中打开 **Skydive Voice**。启动时读屏处于暂停状态。点 **试听中文** 可以先检查声音，无需录屏权限。
 2. 打开 Skydive。回到 Skydive Voice，点 **开始读屏**。如果系统要求授权，在 **系统设置 → 隐私与安全性 → 屏幕与系统音频录制** 中允许当前构建录屏。按系统提示重新打开应用，再检查权限或开始读屏。
 3. 等界面显示 **正在等待新回复** 后，在 Skydive 中生成一条新回复。开始读屏前就存在的气泡通常不会重读。
 4. **停止朗读** 清空当前队列。**暂停读屏** 同时停止捕获。隐藏主窗口后，可以从菜单栏继续操作。
+
+安装版和源码预览版使用不同的应用标识。macOS 可能要求分别授予录屏权限。已有 Serena 环境的用户可以[复用本机模型](Docs/SERENA.md)。
 
 ## 选择声音
 
@@ -51,10 +47,24 @@ cd skydive-voice
 
 Skydive 的窗口层级、配色或气泡样式变化可能导致漏读。OCR 也可能读错标点、数字或生僻字。如果界面始终显示等待，请确认 Skydive 已打开，新版应用已单独获得录屏权限，且出现的是新气泡。避免同时启用多个朗读工具。
 
-## 测试
+## 从源码构建与测试
+
+需要带 macOS SDK 的 Swift 6 开发工具。以下命令获取当前代码并生成独立的项目版应用。
+
+```bash
+git clone https://github.com/Ben-Jianming/skydive-voice.git
+cd skydive-voice
+/bin/bash build.sh
+```
+
+脚本会在 `.runtime/builds/` 下创建独立目录，打印应用的完整路径。它不会启动应用、覆盖旧版或下载依赖。项目版的 Serena 使用该项目的 `.runtime/`。GitHub 的 `v0.2` 标签保留最初的源码预览，安装包对应的构建提交见[发布页](https://github.com/Ben-Jianming/skydive-voice/releases/tag/v0.2)。
+
+使用下列命令运行测试、制作通用 DMG，并验证镜像和复制后的应用。打包脚本使用临时签名，输出在 `dist/` 下的新目录中。
 
 ```bash
 /bin/bash test.sh
+image=$(/bin/bash build.sh --dmg)
+python3 -ISB Tests/check_dmg.py "$image"
 ```
 
 测试使用 Swift 6、Python 3 标准库和模拟数据，覆盖语言分段、去重、预热期间排队、文件访问、内存压力、空闲释放、音频格式、取消与回退。无需录屏权限、模型或真实音频设备。0.1 曾验证真实纯中文气泡。0.2 已用本机模型和固定例句验证播放，真实气泡的端到端延迟仍需另测。
