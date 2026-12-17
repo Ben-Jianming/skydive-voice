@@ -1,5 +1,7 @@
 # Skydive Voice
 
+[查看 0.2 更新说明](https://github.com/Ben-Jianming/skydive-voice/releases/tag/v0.2) · [下载 0.2 源码 ZIP](https://github.com/Ben-Jianming/skydive-voice/archive/refs/tags/v0.2.zip) · [配置 Serena](Docs/SERENA.md)
+
 **让 Mac 自动朗读 Skydive 的新回复。** 中文读普通话，英文读英语，混合句按原文顺序切换。气泡出现后无需点选文字。
 
 A macOS menu bar app that reads new Skydive reply bubbles aloud in Mandarin and English. Recognition and speech run locally. No API key is required.
@@ -9,6 +11,8 @@ A macOS menu bar app that reads new Skydive reply bubbles aloud in Mandarin and 
 ## 快速开始
 
 需要 macOS 15 或更高版本、带 macOS SDK 的 Swift 6 开发工具以及可用的 macOS 中文和英文语音。使用系统语音无需 Python 环境或模型。
+
+如果下载了源码 ZIP，解压后在包含 `build.sh` 的目录中运行 `/bin/bash build.sh` 即可。首次使用 Git 获取源码时，运行以下命令。
 
 ```bash
 git clone https://github.com/Ben-Jianming/skydive-voice.git
