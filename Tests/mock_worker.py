@@ -2,6 +2,7 @@
 import errno
 import os
 from pathlib import Path
+import select
 import socket
 import struct
 import sys
@@ -24,18 +25,27 @@ class Samples:
 class FakeModel:
     def __init__(self):
         self.calls = []
+        self.warmups = 0
 
-    def generate_custom_voice(self, *, text, speaker, language, instruct, stream, verbose, max_tokens):
+    def generate_custom_voice(self, *, text, speaker, language, instruct, stream, streaming_interval,
+                              verbose, max_tokens):
         assert speaker == "Serena" and language == "Chinese" and "自然" in instruct
-        assert not stream and not verbose and max_tokens == 512
+        assert stream and streaming_interval == 1.0 and not verbose
+        if max_tokens == 12:
+            assert text == worker.WARMUP_TEXT
+            self.warmups += 1
+            yield SimpleNamespace(sample_rate=24000, audio=Samples(23040))
+            return
+        assert max_tokens == 512
         self.calls.append(text)
-        yield SimpleNamespace(sample_rate=24000, audio=Samples(2400 * len(self.calls)))
+        yield SimpleNamespace(sample_rate=24000, audio=Samples(2400 * len(self.calls) - 400))
+        yield SimpleNamespace(sample_rate=24000, audio=Samples(400, 0.5))
 
 
 def main():
     worker.require_isolation()
     assert not any(k in os.environ for k in ("HF_TOKEN", "HTTP_PROXY", "PYTHONPATH"))
-    assert len(sys.argv) == 2
+    assert sys.argv[2:] in ([], ["--prewarm"])
     # Only bind an ephemeral loopback port to check that the process sandbox refuses it.
     # No connection is made, and no data is ever sent over a socket.
     try:
@@ -47,8 +57,16 @@ def main():
         return 2
     mode = Path(sys.argv[1]).name
     out = sys.stdout.buffer
-    if mode == "normal":
-        return worker.serve(FakeModel(), sys.stdin.buffer, out)
+    if mode in {"normal", "delayed"}:
+        model = FakeModel()
+        if mode == "delayed":
+            assert sys.argv[2:] == ["--prewarm"]
+            # Anything sent before SV01 is a protocol and privacy violation.
+            if select.select([sys.stdin.buffer], [], [], 0.20)[0]:
+                return 2
+        if sys.argv[2:]:
+            worker.decode_pcm(model, worker.WARMUP_TEXT, warmup=True)
+        return worker.serve(model, sys.stdin.buffer, out)
     if mode == "loading":
         time.sleep(4)
         return 2

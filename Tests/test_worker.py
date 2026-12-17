@@ -137,8 +137,11 @@ class Checks(unittest.TestCase):
         model = SimpleNamespace(tokenizer=True, speech_tokenizer=True, sample_rate=24000,
                                 get_supported_speakers=lambda: ["serena"])
         loader.return_value = model
-        with mock.patch.dict(sys.modules, {"mlx_audio.tts.utils": SimpleNamespace(load_model=loader)}):
+        core = mock.Mock()
+        with mock.patch.dict(sys.modules, {"mlx_audio.tts.utils": SimpleNamespace(load_model=loader),
+                                           "mlx": SimpleNamespace(core=core), "mlx.core": core}):
             self.assertIs(worker.load_voice(ROOT), model)
+            core.set_cache_limit.assert_called_once_with(256 * 1024 * 1024)
             loader.assert_called_once_with(ROOT, lazy=False, strict=True)
             model.speech_tokenizer = None
             with self.assertRaises(RuntimeError):
@@ -156,7 +159,57 @@ class Checks(unittest.TestCase):
             n, = struct.unpack(">I", channel.read(4))
             with wave.open(io.BytesIO(channel.read(n)), "rb") as audio:
                 self.assertEqual(audio.getparams()[:4], (1, 2, 24000, length))
+                self.assertEqual(audio.readframes(1), struct.pack("<h", 4096))
+                audio.setpos(length - 400)
+                self.assertEqual(audio.readframes(1), struct.pack("<h", 16384))
         self.assertFalse(channel.read())
+
+    def bootstrap(self, model, flags, request=b""):
+        source = io.BytesIO(request)
+        target = io.BytesIO()
+        with mock.patch.object(worker, "require_isolation"), mock.patch.object(sys, "addaudithook"), \
+                mock.patch.object(worker, "verify_model"), mock.patch.object(worker, "packages"), \
+                mock.patch.object(worker, "load_voice", return_value=model), \
+                mock.patch.object(sys, "argv", ["worker.py", str(ROOT)] + flags), \
+                mock.patch.object(sys, "stdin", SimpleNamespace(buffer=source)):
+            status = worker.main(target)
+        return status, target.getvalue(), source.tell()
+
+    def test_prewarm_does_not_emit_audio(self):
+        model = FakeModel()
+        self.assertEqual(self.bootstrap(model, ["--prewarm"]), (0, b"SV01", 0))
+        self.assertEqual((model.warmups, model.calls), (1, []))
+        self.assertIn(worker.WARMUP_TEXT, (ROOT / "Sources/Speech.swift").read_text())
+        model = FakeModel()
+        self.assertEqual(self.bootstrap(model, []), (0, b"SV01", 0))
+        self.assertEqual((model.warmups, model.calls), (0, []))
+
+    def test_prewarm_failure_never_reads_a_request(self):
+        for samples in [Samples(0), Samples(24000, 0), Samples(24002), Samples(23040, float("nan"))]:
+            part = SimpleNamespace(sample_rate=24000, audio=samples)
+            model = SimpleNamespace(generate_custom_voice=lambda **kw: [part])
+            self.assertEqual(self.bootstrap(model, ["--prewarm"], message("测试".encode())),
+                             (1, b"FAIL", 0))
+        self.assertEqual(self.bootstrap(FakeModel(), ["--prewarm", "unknown"]), (1, b"FAIL", 0))
+
+    def test_prewarm_is_not_the_first_reply(self):
+        model = FakeModel()
+        data = message("测试".encode())
+        status, result, consumed = self.bootstrap(model, ["--prewarm"], data)
+        self.assertEqual((status, consumed, model.warmups, model.calls), (0, len(data), 1, ["测试"]))
+        self.assertEqual(result[:8], b"SV01" + struct.pack(">I", 4844))
+        self.assertEqual(len(result), 8 + 4844)
+
+    def test_no_partial_audio_on_late_chunk_failure(self):
+        good = SimpleNamespace(sample_rate=24000, audio=Samples(3000))
+        for bad in [SimpleNamespace(sample_rate=22050, audio=Samples(100)),
+                    SimpleNamespace(sample_rate=24000, audio=Samples(100, float("nan"))),
+                    SimpleNamespace(sample_rate=24000, audio=Samples(1)), good]:
+            model = SimpleNamespace(generate_custom_voice=lambda **kw: [good, bad])
+            out = io.BytesIO()
+            with mock.patch.object(worker, "LIMIT", 5000):
+                self.assertEqual(worker.serve(model, io.BytesIO(message("测试".encode())), out), 1)
+            self.assertEqual(out.getvalue(), b"SV01" + bytes(4))
 
     def test_non_text_and_oversize(self):
         for data in (b"\x01", bytes(4), b"\xff" * 4, message(b"\xff"), message(b"English"),

@@ -17,11 +17,13 @@ final class Reader: ObservableObject {
     @Published var state: State = .waiting
     @Published var speaking: Speaking?
     @Published private(set) var serena = false
+    @Published private(set) var modelState: SerenaState = .released
     @Published private(set) var voiceIssue: String?
     @Published var speed: Double = 1 { didSet { speaker.speed = speed } }
     @Published var missing: Language?
     var onChange: (() -> Void)?
     var running: Bool { watcher != nil }
+    var canStop: Bool { speaking != nil || modelState == .warming }
     private let speaker = Speaker()
     private var watcher: Task<Void, Never>?
     private var feeds = [CGWindowID: WindowFeed]()
@@ -31,9 +33,14 @@ final class Reader: ObservableObject {
     private var previousIDs = Set<CGWindowID>()
 
     init() {
+        speaker.modelChanged = { [weak self] state in
+            self?.modelState = state
+            self?.onChange?()
+        }
         speaker.fallback = { [weak self] reason in
             self?.serena = false
             self?.voiceIssue = reason.description + "，已切回 macOS 语音。"
+            self?.onChange?()
         }
         speaker.changed = { [weak self] lang in
             self?.speaking = lang
@@ -50,6 +57,7 @@ final class Reader: ObservableObject {
         }
         speaker.setSerena(enabled)
         serena = enabled
+        onChange?()
     }
 
     func preview() {
@@ -65,6 +73,7 @@ final class Reader: ObservableObject {
             onChange?()
             return
         }
+        speaker.prepareSerena()
         initial = true
         previousIDs.removeAll()
         state = .waiting

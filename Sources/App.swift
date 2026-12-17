@@ -12,14 +12,14 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     static func main() {
         let app = NSApplication.shared
         if let option = CommandLine.arguments.dropFirst().first(where: {
-            $0 == "--listen-system" || $0 == "--listen-serena"
+            $0 == "--listen-system" || $0 == "--listen-serena" || $0 == "--listen-preloaded"
         }) {
-            Task { await listen(serena: option == "--listen-serena") }
+            Task { await listen(serena: option != "--listen-system", waitForReady: option == "--listen-preloaded") }
             app.run()
             return
         }
-        if CommandLine.arguments.contains("--check-qwen") {
-            Task { await checkQwen() }
+        if let option = CommandLine.arguments.first(where: { $0 == "--check-qwen" || $0 == "--check-preload" }) {
+            Task { await checkQwen(preload: option == "--check-preload") }
             app.run()
             return
         }
@@ -30,10 +30,8 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // Exercise the normal queue and output devices without ever constructing Reader.
     // No arguments, file inputs or pasteboard data can supply a different sentence.
-    static func listen(serena: Bool) async {
+    static func listen(serena: Bool, waitForReady: Bool) async {
         let speaker = Speaker()
-        speaker.setSerena(serena)
-        let start = ContinuousClock.now
         var finished = false
         var audio: Speaking?
         var failure: VoiceFailure?
@@ -41,12 +39,32 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
             failure = reason
             print("fallback=\(reason.description)")
         }
+        let enabled = ContinuousClock.now
+        speaker.modelChanged = { state in
+            print("model=\(state) since_enable=\(enabled.duration(to: .now))")
+            fflush(nil)
+        }
+        speaker.setSerena(serena)
+        if waitForReady {
+            while speaker.modelState == .warming, ContinuousClock.now < enabled + .seconds(50) {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            guard speaker.modelState == .ready else {
+                print("preload failed or deferred")
+                speaker.stop()
+                exit(1)
+            }
+        }
+        let start = ContinuousClock.now
+        print("request_after_enable=\(enabled.duration(to: start))")
+        fflush(nil)
         speaker.missingVoice = { _ in print("system voice unavailable") }
         speaker.changed = { state in
             guard let state else { finished = true; return }
             if state != .requesting {
                 audio = state
-                print("route=\(state.title) ready=\(start.duration(to: .now))")
+                print("route=\(state.title) playback_start=\(start.duration(to: .now))")
+                fflush(nil)
             }
         }
         speaker.read([Trial.sentence])
@@ -60,10 +78,16 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     // This path never constructs Reader, requests capture access or plays speech.
-    static func checkQwen() async {
+    static func checkQwen(preload: Bool) async {
         let engine = QwenVoice()
         let status: Int32
         do {
+            if preload {
+                let start = ContinuousClock.now
+                try await engine.preload()
+                print("preloaded=\(start.duration(to: .now))")
+                fflush(nil)
+            }
             for trial in 1...4 {
                 let start = ContinuousClock.now
                 let audio = try await engine.render(Trial.sentence)
@@ -71,6 +95,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let decoded = try AVAudioPlayer(data: audio, fileTypeHint: AVFileType.wav.rawValue)
                 guard decoded.duration > 0 else { throw VoiceFailure.audio }
                 print("trial=\(trial) complete_wav=\(elapsed) audio_seconds=\(decoded.duration)")
+                fflush(nil)
             }
             status = 0
         } catch {
@@ -87,7 +112,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .miniaturizable]
-        window.title = "Skydive Voice"
+        window.title = "Skydive Voice 0.2"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -106,19 +131,23 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let name =
             reader.speaking != nil ? "speaker.wave.2.fill" : (reader.running ? "waveform" : "pause.circle")
         item.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Skydive Voice")
-        item.button?.toolTip = "Skydive Voice — " + reader.state.rawValue
+        item.button?.toolTip = "Skydive Voice 0.2 — " + reader.state.rawValue
+            + (reader.serena ? " · " + reader.modelState.title : "")
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         menu.addItem(withTitle: reader.state.rawValue, action: nil, keyEquivalent: "")
+        if reader.serena {
+            menu.addItem(withTitle: reader.modelState.title, action: nil, keyEquivalent: "")
+        }
         menu.addItem(.separator())
         func add(_ text: String, _ action: Selector) {
             menu.addItem(withTitle: text, action: action, keyEquivalent: "").target = self
         }
         add("显示 Skydive Voice", #selector(showWindow))
         add(reader.running ? "暂停读屏" : "开始读屏", #selector(toggle))
-        if reader.speaking != nil { add("停止朗读", #selector(silence)) }
+        if reader.canStop { add(reader.speaking == nil ? "停止预热" : "停止朗读", #selector(silence)) }
         menu.addItem(.separator())
         add("退出 Skydive Voice", #selector(quit))
     }

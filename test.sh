@@ -14,7 +14,7 @@ if [[ ! -x "$python" ]]; then python=$(/usr/bin/xcrun --find python3); fi
 /bin/bash -n build.sh
 compiler=(/usr/bin/swiftc -swift-version 6 -parse-as-library -warnings-as-errors -module-cache-path "$PWD/.build/swift")
 "${compiler[@]}" -typecheck Sources/*.swift
-"${compiler[@]}" -typecheck Sources/{Dashboard,Labels,Monitor,Overlay,PipeSession,QwenVoice,Reader,Reading,Speech}.swift Tools/Draw.swift
+"${compiler[@]}" -typecheck Sources/{Dashboard,Labels,MemoryPressure,Monitor,Overlay,PipeSession,QwenVoice,Reader,Reading,Speech}.swift Tools/Draw.swift
 "$python" -I -S -B Tests/test_worker.py
-"${compiler[@]}" -D MOCK_TESTS Sources/{Speech,Reading,PipeSession,QwenVoice}.swift Tests/VoiceTests.swift -o "$work/tests"
+"${compiler[@]}" -D MOCK_TESTS Sources/{Speech,Reading,MemoryPressure,PipeSession,QwenVoice}.swift Tests/VoiceTests.swift -o "$work/tests"
 "$work/tests" "$work" "$python"

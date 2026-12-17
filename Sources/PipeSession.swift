@@ -11,12 +11,12 @@ final class PipeSession {
     private var closed = false
     var running: Bool { !closed && process.isRunning }
 
-    init(_ config: WorkerConfig) throws {
+    init(_ config: WorkerConfig, prewarm: Bool = false) throws {
         process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
         process.arguments = [
             "-f", config.profile.path, config.python.path, "-I", "-S", "-B", "-u",
             config.script.path, config.root.path,
-        ]
+        ] + (prewarm ? ["--prewarm"] : [])
         process.currentDirectoryURL = config.root
         process.environment = [
             "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8",

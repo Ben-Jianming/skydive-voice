@@ -29,6 +29,17 @@ struct Dashboard: View {
         scheme == .dark
             ? Color(red: 0.29, green: 0.85, blue: 0.75) : Color(red: 0.02, green: 0.42, blue: 0.39)
     }
+    var voiceDetail: String {
+        if let issue = reader.voiceIssue { return issue }
+        guard reader.serena else { return "默认使用 macOS 语音。Serena 需要另备本机模型。" }
+        switch reader.modelState {
+        case .warming: return "新回复会按序等候。如系统询问，请确认模型文件夹访问权限。"
+        case .ready: return "空闲 90 秒后释放模型，内存紧张时会提前释放。"
+        case .released: return "下一条中文短句到来时会重新加载模型。"
+        case .loading: return "正在为当前中文短句准备本机语音。"
+        case .constrained: return "内存压力恢复正常后，下次朗读会按需加载。"
+        }
+    }
     var detail: String {
         switch reader.state {
         case .waiting:
@@ -52,7 +63,7 @@ struct Dashboard: View {
             HStack(spacing: 14) {
                 Mark().accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Skydive Voice").font(
+                    Text("Skydive Voice 0.2").font(
                         .system(size: 23, weight: .semibold, design: .rounded))
                     Text("中文  /  English").font(.system(size: 14, weight: .medium)).foregroundStyle(
                         .secondary)
@@ -98,21 +109,28 @@ struct Dashboard: View {
                     Button("试听中文") { reader.preview() }
                         .disabled(reader.speaking != nil || CommandLine.arguments.contains("--silent"))
                 }
-                Text(
-                    reader.voiceIssue
-                        ?? (reader.serena
-                            ? "Qwen3-TTS 1.7B · 仅用于纯中文短句。首次合成需要加载模型。"
-                            : "默认使用 macOS 语音。Serena 需要另备本机模型。")
-                )
-                .font(.callout).foregroundStyle(reader.voiceIssue == nil ? Color.secondary : .orange)
-                .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 7) {
+                    if reader.serena {
+                        if reader.modelState == .warming || reader.modelState == .loading {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Circle().fill(reader.modelState == .ready ? Color.green : Color.secondary)
+                                .frame(width: 8, height: 8)
+                        }
+                        Text(reader.modelState.title).fontWeight(.medium)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    Text(voiceDetail)
+                        .foregroundStyle(reader.voiceIssue == nil ? Color.secondary : .orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.font(.callout).frame(minHeight: 38, alignment: .leading)
             }
             .alert("本次使用 Serena 朗读纯中文？", isPresented: $confirmSerena) {
                 Button("取消", role: .cancel) {}
                 Button("仅本次启用") { reader.setSerena(true) }
             } message: {
                 Text(
-                    "仅在本机加载 Qwen3-TTS，首次使用需等待。超过 96 字或含英文的回复使用系统语音。失败时自动切回系统语音。切换会清空朗读队列，不会自动下载。"
+                    "开启后会在本机静默预热 Qwen3-TTS，等待时约占 2.8 GiB 内存，空闲 90 秒后释放。内存紧张、英文、混合句及长句使用系统语音。切换会清空队列，失败时自动回退，不会下载文件。"
                 )
             }
             HStack(spacing: 12) {
@@ -133,7 +151,9 @@ struct Dashboard: View {
                     )
                     .frame(minWidth: 108)
                 }.buttonStyle(.borderedProminent).tint(accent)
-                Button("停止朗读") { reader.silence() }.disabled(reader.speaking == nil)
+                Button(reader.speaking == nil && reader.modelState == .warming ? "停止预热" : "停止朗读") {
+                    reader.silence()
+                }.disabled(!reader.canStop)
                 Spacer()
                 Button("隐藏", action: hide).help("在菜单栏继续运行")
             }.controlSize(.large)

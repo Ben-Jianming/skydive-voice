@@ -28,16 +28,28 @@ private final class FakeOutput: SpeechOutput {
 
 @MainActor
 private final class FakeEngine: MandarinEngine {
+    var onIdle: (() -> Void)?
+    var preloads = 0
+    var holdPreload = false
+    var pending: [CheckedContinuation<Void, Error>] = []
+    var stops = 0
+    var holdRender = false
+    var rendering: CheckedContinuation<Void, Never>?
     var texts = [String]()
     var failure: VoiceFailure?
     var delay = false
+    func preload() async throws {
+        preloads += 1
+        if holdPreload { try await withCheckedThrowingContinuation { pending.append($0) } }
+    }
     func render(_ text: String) async throws -> Data {
         texts.append(text)
+        if holdRender { await withCheckedContinuation { rendering = $0 } }
         if delay { try? await Task.sleep(for: .seconds(3)) }
         if let failure { throw failure }
         return Data([1])
     }
-    func stop() {}
+    func stop() { stops += 1 }
 }
 
 @main
@@ -71,6 +83,10 @@ struct VoiceTests {
         do {
             try await routing()
             try await pipes()
+            try await preloadLifecycle()
+            try await pressureChecks()
+            try await warmPipes()
+            try await fileAccess()
             print("PASS Swift \(count) checks (simulated speech only)")
         } catch {
             print("FAIL \(error)")
@@ -148,6 +164,185 @@ struct VoiceTests {
         speaker.missingVoice = { missing = $0 }
         speaker.read(["系统", "Next"])
         check(missing == .mandarin && out.events.last == "Next", "missing system voice does not block FIFO")
+    }
+
+    private static func preloadLifecycle() async throws {
+        let fake = FakeEngine()
+        let out = FakeOutput()
+        let speaker = Speaker(output: out, engine: fake)
+        var failures = [VoiceFailure]()
+        speaker.fallback = { failures.append($0) }
+        fake.holdPreload = true
+        speaker.prepareSerena()
+        check(fake.preloads == 0 && speaker.modelState == .released, "default is off")
+        speaker.setSerena(true)
+        speaker.prepareSerena()
+        speaker.setSerena(true)
+        try await eventually { fake.pending.count == 1 }
+        check(speaker.modelState == .warming && out.events.isEmpty, "opt-in is silent")
+        speaker.read(["Hello", "一", "two", "三"])
+        check(out.events == ["Hello"] && fake.texts.isEmpty, "hold Chinese in order during startup")
+        fake.pending.removeFirst().resume()
+        try await eventually { out.events.count == 4 }
+        speaker.prepareSerena()
+        check(out.events == ["Hello", "wav", "two", "wav"] && fake.texts == ["一", "三"]
+              && fake.preloads == 1 && speaker.modelState == .ready, "one preload, FIFO, no replay")
+
+        // A pause cancels the queued reply. A late error must not poison a new session.
+        speaker.stop()
+        check(speaker.useSerena && speaker.modelState == .released, "pause frees the model")
+        speaker.prepareSerena()
+        try await eventually { fake.pending.count == 1 }
+        speaker.read(["过期"])
+        speaker.setSerena(false)
+        speaker.setSerena(true)
+        try await eventually { fake.pending.count == 2 }
+        fake.pending.removeFirst().resume(throwing: VoiceFailure.timeout)
+        fake.pending.removeFirst().resume()
+        try await eventually { speaker.modelState == .ready }
+        check(speaker.useSerena && failures.isEmpty && out.events.count == 4, "stale preload ignored")
+        speaker.memoryPressureChanged(true)
+        check(speaker.modelState == .constrained, "release idle model on warning")
+        speaker.prepareSerena()
+        speaker.read(["内存"])
+        check(out.events.last == "内存" && fake.preloads == 3, "no preload while under pressure")
+        speaker.memoryPressureChanged(false)
+        check(speaker.modelState == .released && fake.preloads == 3, "no automatic reload loop")
+        speaker.prepareSerena()
+        try await eventually { fake.pending.count == 1 }
+        speaker.read(["保留", "next"])
+        speaker.memoryPressureChanged(true)
+        fake.pending.removeFirst().resume()
+        await Task.yield()
+        check(out.events.suffix(2) == ["保留", "next"] && speaker.modelState == .constrained
+              && speaker.useSerena, "pressure during warmup preserves each queued reply")
+        speaker.memoryPressureChanged(false)
+        speaker.read(["恢复"])
+        try await eventually { out.events.last == "wav" }
+        check(fake.texts.last == "恢复" && fake.preloads == 4, "demand goes directly to synthesis")
+        speaker.stop()
+        speaker.prepareSerena()
+        try await eventually { fake.pending.count == 1 }
+        speaker.read(["甲", "乙", "end"])
+        fake.pending.removeFirst().resume(throwing: VoiceFailure.model)
+        try await eventually { !speaker.useSerena }
+        check(failures == [.model] && out.events.suffix(3) == ["甲", "乙", "end"]
+              && fake.texts.last == "恢复", "failed preload falls back once in order")
+        let count = out.events.count
+        speaker.setSerena(true)
+        try await eventually { fake.pending.count == 1 }
+        fake.pending.removeFirst().resume(throwing: VoiceFailure.packages)
+        try await eventually { !speaker.useSerena }
+        check(failures == [.model, .packages] && out.events.count == count, "no audio on idle failure")
+    }
+
+    private static func pressureChecks() async throws {
+        let fake = FakeEngine()
+        let out = FakeOutput()
+        var readings = [true, false, false, true, false, true, true, false]
+        var events = [SerenaState]()
+        let monitor = MemoryPressureMonitor(interval: .milliseconds(20)) {
+            readings.isEmpty ? nil : readings.removeFirst()
+        }
+        let speaker = Speaker(output: out, engine: fake, pressure: monitor)
+        speaker.modelChanged = { events.append($0) }
+        speaker.setSerena(true)
+        check(speaker.modelState == .constrained && fake.preloads == 0, "check memory before preload")
+        try await eventually { speaker.modelState == .released }
+        speaker.prepareSerena()
+        try await eventually { readings.isEmpty }
+        check(events == [.constrained, .released, .warming, .ready, .constrained, .released],
+              "two consecutive warnings release the model even without a dispatch notification")
+        check(fake.preloads == 1 && fake.stops == 2 && out.events.isEmpty, "no warning reload loop")
+        // A missing optional pressure counter must not block normal reading.
+        fake.holdRender = true
+        speaker.read(["首句", "下一句"])
+        try await eventually { fake.rendering != nil }
+        speaker.memoryPressureChanged(true)
+        check(fake.stops == 2 && out.events.isEmpty, "do not interrupt an active render")
+        fake.rendering?.resume()
+        fake.rendering = nil
+        try await eventually { speaker.modelState == .constrained }
+        check(out.events == ["wav", "下一句"] && fake.stops == 3 && speaker.useSerena,
+              "release after synthesis and preserve the next reply via macOS")
+        speaker.setSerena(false)
+        check(speaker.modelState == .released && !speaker.useSerena, "switch off while under pressure")
+    }
+
+    private static func warmPipes() async throws {
+        let out = FakeOutput()
+        let engine = QwenVoice(mock: try config("delayed"))
+        let speaker = Speaker(output: out, engine: engine)
+        speaker.setSerena(true)
+        speaker.read(["中文", "English", "测试"])
+        try await eventually { out.events.count == 3 }
+        check(engine.launchModes == [true] && out.events == ["wav", "English", "wav"]
+              && speaker.modelState == .ready, "reply during handshake waits for single pipe")
+        speaker.stop()
+        check(!engine.hasWorker, "pause closes warm worker")
+        speaker.prepareSerena()
+        try await eventually { engine.hasWorker }
+        speaker.setSerena(false)
+        check(!engine.hasWorker && speaker.modelState == .released, "disable during preload closes pipe")
+
+        let normal = QwenVoice(mock: try config("normal"), idle: .milliseconds(180))
+        let repeatable = Speaker(output: out, engine: normal)
+        repeatable.setSerena(true)
+        try await eventually { repeatable.modelState == .ready }
+        check(normal.hasWorker && out.events.count == 3, "ready with no audible preview")
+        try await eventually { repeatable.modelState == .released }
+        check(!normal.hasWorker && repeatable.useSerena, "preload alone arms idle release")
+        repeatable.read(["再次合成"])
+        try await eventually { out.events.count == 4 }
+        check(normal.launchModes == [true, false] && out.events.last == "wav", "restart skips warmup")
+        repeatable.stop()
+        let timeout = QwenVoice(mock: try config("loading"), startup: .milliseconds(100))
+        let failure = Speaker(output: out, engine: timeout)
+        var reason: VoiceFailure?
+        failure.fallback = { reason = $0 }
+        failure.setSerena(true)
+        failure.read(["超时", "finish"])
+        try await eventually { reason != nil }
+        check(reason == .timeout && !timeout.hasWorker && !failure.useSerena
+              && out.events.suffix(2) == ["超时", "finish"], "warmup timeout drains once")
+    }
+
+    private static func fileAccess() async throws {
+        let fixture = try config("normal")
+        do { try await fixture.checkAccess(); check(false, "missing access fixture") }
+        catch VoiceFailure.access { check(true, "unreadable model reports a file error") }
+        let model = fixture.root.appendingPathComponent("model")
+        try FileManager.default.createDirectory(at: model, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: model.appendingPathComponent("config.json"))
+        let allowed = QwenVoice(mock: fixture, startup: .seconds(1)) { config in
+            // Simulate a user decision taking longer than the handshake budget.
+            try await Task.sleep(for: .milliseconds(1100))
+            try await config.checkAccess()
+        }
+        try await allowed.preload()
+        check(allowed.hasWorker && allowed.launchModes == [true], "access wait precedes handshake clock")
+        allowed.stop()
+        let denied = QwenVoice(mock: fixture) { _ in throw VoiceFailure.access }
+        let out = FakeOutput()
+        let fallback = Speaker(output: out, engine: denied)
+        var reason: VoiceFailure?
+        fallback.fallback = { reason = $0 }
+        fallback.setSerena(true)
+        fallback.read(["保留"])
+        try await eventually { reason != nil }
+        check(reason == .access && out.events == ["保留"] && denied.launchModes.isEmpty,
+              "denied access uses macOS before starting Python")
+
+        var decision: CheckedContinuation<Void, Never>?
+        let waiting = QwenVoice(mock: fixture) { _ in
+            await withCheckedContinuation { decision = $0 }
+        }
+        let task = Task { try await waiting.preload() }
+        try await eventually { decision != nil }
+        waiting.stop()
+        decision?.resume()
+        do { try await task.value; check(false, "late file decision accepted") }
+        catch is CancellationError { check(waiting.launchModes.isEmpty, "no launch after stop") }
     }
 
     private static func pipes() async throws {

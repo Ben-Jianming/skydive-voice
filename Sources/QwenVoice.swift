@@ -1,11 +1,12 @@
 import Foundation
 
 enum VoiceFailure: Error, Equatable {
-    case model, packages, isolation, unavailable, timeout, protocolError, audio, playback, input
+    case model, access, packages, isolation, unavailable, timeout, protocolError, audio, playback, input
 
     var description: String {
         switch self {
         case .model: return "未找到完整的 6-bit 模型或校验失败"
+        case .access: return "无法读取模型，请检查文件和所在文件夹的访问权限"
         case .packages: return "本机 Python 环境不完整或版本不符"
         case .isolation: return "无法确认本机离线隔离"
         case .unavailable: return "Serena 未能启动或合成失败"
@@ -18,11 +19,31 @@ enum VoiceFailure: Error, Equatable {
 }
 
 // Production has no host, URL, interpreter, speaker, file or command setting.
-struct WorkerConfig {
+struct WorkerConfig: Sendable {
     let python: URL
     let script: URL
     let profile: URL
     let root: URL
+
+    // Opening the local model can wait for the user's Documents folder decision.
+    // Do this off the main thread and before a timed worker handshake. Never
+    // alter permissions or read reply text as part of the access check.
+    func checkAccess() async throws {
+        let url = root.appendingPathComponent("model/config.json")
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    guard (try url.resourceValues(forKeys: [.isRegularFileKey])).isRegularFile == true
+                    else { throw VoiceFailure.access }
+                    let file = try FileHandle(forReadingFrom: url)
+                    try file.close()
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: VoiceFailure.access)
+                }
+            }
+        }
+    }
 
     static func installed() throws -> WorkerConfig {
         #if !arch(arm64)
@@ -62,15 +83,18 @@ struct WorkerConfig {
 @MainActor
 final class QwenVoice: MandarinEngine {
     private let makeConfig: () throws -> WorkerConfig
+    private let checkAccess: @MainActor (WorkerConfig) async throws -> Void
     private let startup: Duration
     private let synthesis: Duration
     private let idle: Duration
     private var session: PipeSession?
     private var release: Task<Void, Never>?
     private var active: UUID?
+    var onIdle: (() -> Void)?
 
     init() {
         makeConfig = WorkerConfig.installed
+        checkAccess = { try await $0.checkAccess() }
         startup = .seconds(45)
         synthesis = .seconds(18)
         idle = .seconds(90)
@@ -78,13 +102,16 @@ final class QwenVoice: MandarinEngine {
 
     #if MOCK_TESTS
     init(mock: WorkerConfig, startup: Duration = .seconds(3),
-         synthesis: Duration = .seconds(2), idle: Duration = .seconds(5)) {
+         synthesis: Duration = .seconds(2), idle: Duration = .seconds(5),
+         checkAccess: @escaping @MainActor (WorkerConfig) async throws -> Void = { _ in }) {
         makeConfig = { mock }
+        self.checkAccess = checkAccess
         self.startup = startup
         self.synthesis = synthesis
         self.idle = idle
     }
     var hasWorker: Bool { session != nil }
+    private(set) var launchModes: [Bool] = []
     #endif
 
     static func preflight() -> VoiceFailure? {
@@ -101,9 +128,24 @@ final class QwenVoice: MandarinEngine {
         return parts.count == 1 && parts.first?.language == .mandarin
     }
 
+    func preload() async throws {
+        try await withSession(prewarm: true) { _ in () }
+    }
+
     func render(_ text: String) async throws -> Data {
-        try Task.checkCancellation()
         guard Self.accepts(text) else { throw VoiceFailure.input }
+        // An on-demand restart after idle should go straight to the real reply.
+        return try await withSession(prewarm: false) { channel in
+            try await channel.synthesize(text, timeout: synthesis)
+        }
+    }
+
+    // Speaker holds eligible replies in its FIFO until preload completes. Only
+    // one caller can own the handshake or the pipe, including across suspension.
+    private func withSession<T>(
+        prewarm: Bool, _ body: @MainActor (PipeSession) async throws -> T
+    ) async throws -> T {
+        try Task.checkCancellation()
         guard active == nil else { throw VoiceFailure.unavailable }
         release?.cancel()
         let token = UUID()
@@ -115,19 +157,30 @@ final class QwenVoice: MandarinEngine {
                 channel = live
             } else {
                 session?.close()
-                channel = try PipeSession(makeConfig())
+                session = nil
+                let config = try makeConfig()
+                try await checkAccess(config)
+                try Task.checkCancellation()
+                guard active == token else { throw CancellationError() }
+                channel = try PipeSession(config, prewarm: prewarm)
+                #if MOCK_TESTS
+                launchModes.append(prewarm)
+                #endif
                 session = channel
                 try await channel.handshake(timeout: startup)
             }
             try Task.checkCancellation()
             guard active == token else { throw CancellationError() }
-            let wav = try await channel.synthesize(text, timeout: synthesis)
+            let result = try await body(channel)
+            try Task.checkCancellation()
             guard active == token else { throw CancellationError() }
             release = Task { [weak self, idle] in
                 do { try await Task.sleep(for: idle) } catch { return }
-                if !Task.isCancelled { self?.stop() }
+                guard let self, !Task.isCancelled, self.active == nil else { return }
+                self.stop()
+                self.onIdle?()
             }
-            return wav
+            return result
         } catch {
             // Never let a late failure from an old task tear down the new session.
             if active == token { stop() }

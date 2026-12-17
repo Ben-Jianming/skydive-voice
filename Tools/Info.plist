@@ -3,16 +3,17 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>SkydiveVoice</string>
-    <key>CFBundleIdentifier</key><string>local.skydive-voice.preview</string>
+    <key>CFBundleIdentifier</key><string>local.skydive-voice.preview.v02</string>
     <key>CFBundleName</key><string>Skydive Voice</string>
-    <key>CFBundleDisplayName</key><string>Skydive Voice</string>
+    <key>CFBundleDisplayName</key><string>Skydive Voice 0.2</string>
     <key>CFBundleIconFile</key><string>Reader.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.2</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>LSUIElement</key><true/>
     <key>LSMultipleInstancesProhibited</key><true/>
+    <key>NSDocumentsFolderUsageDescription</key><string>如果项目位于“文稿”，Serena 需要读取其中的本地模型与 Python 环境。也可取消并使用系统语音。</string>
     <key>NSScreenCaptureUsageDescription</key><string>Skydive Voice recognizes white reply labels in Skydive’s overlay to speak them aloud. Images are processed on this Mac.</string>
 </dict>
 </plist>

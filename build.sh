@@ -10,7 +10,7 @@ for path in .build .runtime .runtime/builds; do
 done
 work=$(mktemp -d "$PWD/.build/compile.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-sources=(Sources/{Dashboard,Labels,Monitor,Overlay,PipeSession,QwenVoice,Reader,Reading,Speech}.swift)
+sources=(Sources/{Dashboard,Labels,MemoryPressure,Monitor,Overlay,PipeSession,QwenVoice,Reader,Reading,Speech}.swift)
 compiler=(/usr/bin/swiftc -swift-version 6 -parse-as-library -warnings-as-errors -module-cache-path "$PWD/.build/swift")
 "${compiler[@]}" "${sources[@]}" Tools/Draw.swift -o "$work/draw"
 "$work/draw" "$work/Reader.iconset"

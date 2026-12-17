@@ -16,6 +16,9 @@ import wave
 HERE = Path(__file__).resolve().parent
 RATE = 24_000
 LIMIT = 45 * RATE
+CACHE_BYTES = 256 * 1024 * 1024
+WARMUP_TOKENS = 12
+WARMUP_TEXT = "今天的天气真不错。等忙完了，我们一起去河边散散步，好吗？"
 STYLE = "像和朋友聊天一样，用温柔自然的普通话朗读，停顿轻松，语气随句意变化。"
 
 
@@ -108,7 +111,11 @@ def packages(root):
 
 def load_voice(directory):
     from mlx_audio.tts.utils import load_model
+    import mlx.core as mx
 
+    # Limit free buffers in this worker only. Active weights and inference
+    # allocations are separate from the cache.
+    mx.set_cache_limit(CACHE_BYTES)
     # A Path to a checked local snapshot. No remote model ID or auto-download path.
     model = load_model(directory, lazy=False, strict=True)
     if (model.tokenizer is None or model.speech_tokenizer is None or model.sample_rate != RATE
@@ -117,7 +124,7 @@ def load_voice(directory):
     return model
 
 
-def synthesize(model, text):
+def decode_pcm(model, text, *, warmup=False):
     if (not text.strip() or len(text) > 96 or "<|" in text or "|>" in text
             or any(ord(c) < 32 and c not in "\n\r\t" for c in text)
             or re.search(r"[a-zA-ZＡ-Ｚａ-ｚ]", text) or not re.search(
@@ -125,19 +132,31 @@ def synthesize(model, text):
         raise ValueError()
     results = model.generate_custom_voice(
         text=text, speaker="Serena", language="Chinese", instruct=STYLE,
-        stream=False, verbose=False, max_tokens=512,
+        stream=True, streaming_interval=1.0, verbose=False,
+        max_tokens=WARMUP_TOKENS if warmup else 512,
     )
+    # Drain the generator, including its final short chunk and decoder cleanup.
+    # Nothing reaches the pipe until the entire utterance has passed validation.
+    limit = RATE if warmup else LIMIT
     pcm = array("h")
     for result in results:
         audio = result.audio
-        if result.sample_rate != RATE or len(audio.shape) != 1 or not 0 < audio.shape[0] <= LIMIT - len(pcm):
+        if result.sample_rate != RATE or len(audio.shape) != 1 or not 0 < audio.shape[0] <= limit - len(pcm):
             raise ValueError()
-        for value in audio.tolist():
+        chunk = audio.tolist()
+        if len(chunk) != audio.shape[0]:
+            raise ValueError()
+        for value in chunk:
             if not math.isfinite(value) or abs(value) > 4:
                 raise ValueError()
             pcm.append(round(max(-1.0, min(1.0, value)) * 32767))
-    if not 1200 <= len(pcm) <= LIMIT or not any(pcm):
+    if not 1200 <= len(pcm) <= limit or not any(pcm):
         raise ValueError()
+    return pcm
+
+
+def synthesize(model, text):
+    pcm = decode_pcm(model, text)
     if sys.byteorder != "little":
         pcm.byteswap()
     buffer = io.BytesIO()
@@ -184,7 +203,12 @@ def main(target):
         failure = b"DEPS"
         packages(root)
         failure = b"FAIL"
+        if sys.argv[2:] not in ([], ["--prewarm"]):
+            raise ValueError()
         model = load_voice(directory)
+        if sys.argv[2:]:
+            # Fixed input only. Discard the samples before the ready handshake.
+            decode_pcm(model, WARMUP_TEXT, warmup=True)
     except Exception:
         target.write(failure)
         target.flush()
