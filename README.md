@@ -1,2 +1,56 @@
-# skydive-voice
-A macOS menu bar app that reads new Skydive replies aloud in Mandarin and English, with on-device OCR and optional local Qwen3-TTS.
+# Skydive Voice
+
+**让 Mac 自动朗读 Skydive 的新回复。** 中文读普通话，英文读英语，混合句按原文顺序切换。气泡出现后无需点选文字。
+
+A macOS menu bar app that reads new Skydive reply bubbles aloud in Mandarin and English. Recognition and speech run locally. No API key is required.
+
+这是独立开发的非官方工具。当前为 **0.1 源码预览版**，默认使用 macOS 语音。可选的 Serena 适合想用更自然的中文语调、且能接受首次加载等待的用户。
+
+## 快速开始
+
+需要 macOS 15 或更高版本、带 macOS SDK 的 Swift 6 开发工具以及可用的 macOS 中文和英文语音。使用系统语音无需 Python 环境或模型。
+
+```bash
+git clone https://github.com/Ben-Jianming/skydive-voice.git
+cd skydive-voice
+/bin/bash build.sh
+```
+
+脚本会在 `.runtime/builds/` 下创建独立目录，打印新应用的完整路径。它使用本机临时签名，不会启动应用、覆盖旧版或下载依赖。
+
+1. 在 Finder 中打开构建得到的 **Skydive Voice.app**。启动时读屏处于暂停状态。点 **试听中文** 可以先检查声音，无需录屏权限。
+2. 打开 Skydive。回到 Skydive Voice，点 **开始读屏**。如果系统要求授权，在 **系统设置 → 隐私与安全性 → 屏幕与系统音频录制** 中允许当前构建录屏。按系统提示重新打开应用，再检查权限或开始读屏。
+3. 等界面显示 **正在等待新回复** 后，在 Skydive 中生成一条新回复。开始读屏前就存在的气泡通常不会重读。
+4. **停止朗读** 清空当前队列。**暂停读屏** 同时停止捕获。隐藏主窗口后，可以从菜单栏继续操作。
+
+## 选择声音
+
+| 回复内容 | 默认 | 开启 Serena 后 |
+| --- | --- | --- |
+| 纯中文短句 | macOS 普通话 | 本机 Qwen3-TTS · Serena |
+| 英文或单独数字 | macOS 英语 | macOS 英语 |
+| 中英混合 | macOS 按语言分段 | macOS 按语言分段 |
+| 超过 96 个 Unicode 标量或含不支持的特殊标记 | 系统语音 | 系统语音 |
+
+[配置本机 Serena](Docs/SERENA.md) 需要 Apple Silicon、macOS 26 或更高版本、CPython 3.11 和单独下载的模型。开关只对当前运行的应用生效。加载、合成或播放失败时，应用会关闭 Serena 并尝试用系统语音重读当前句。
+
+首次使用 Serena 时需要校验、加载模型并合成完整句子。在一次真实气泡测试中，从识别到播放约需 15 秒。对话前可先点 **试听中文** 加载模型，空闲约 90 秒后模型会释放。当前版本尚未实现开启开关时自动预加载或流式播放。
+
+## 识别与隐私
+
+- [ScreenCaptureKit](Sources/Overlay.swift) 按所属应用、窗口层级和尺寸筛选悬浮窗。匹配失败时等待或停止，不会切换到全屏捕获。音频捕获关闭。
+- [Vision](Sources/Labels.swift) 在本机识别浅色圆角气泡，[回复跟踪器](Sources/Reading.swift) 过滤重复内容。应用不写入截图、识别历史或朗读录音。
+- 可选的 [Serena 合成进程](Qwen/worker.py) 通过匿名管道收发文字和音频。[进程隔离规则](Qwen/offline.sb) 禁止网络访问。合成时无需远程语音服务。
+- Skydive Voice 不修改 Skydive。Skydive 自身如何处理用户输入由其独立决定。请避免在他人能听见的环境中自动朗读敏感回复。
+
+Skydive 的窗口层级、配色或气泡样式变化可能导致漏读。OCR 也可能读错标点、数字或生僻字。如果界面始终显示等待，请确认 Skydive 已打开，新版应用已单独获得录屏权限，且出现的是新气泡。避免同时启用多个朗读工具。
+
+## 测试
+
+```bash
+/bin/bash test.sh
+```
+
+测试使用 Swift 6、Python 3 标准库和模拟数据，覆盖语言分段、去重、离线进程、超时、取消、音频格式与回退。无需录屏权限、模型或真实音频设备。已用一条纯中文真实气泡验证 Serena 自动朗读。英文和混合句的自动路由有模拟测试覆盖，仍需更多真实气泡验证。
+
+仓库提供源代码、测试、构建脚本和依赖清单。模型权重、第三方软件包与 Skydive 应用均需另行获取。本项目尚未指定开源许可证。

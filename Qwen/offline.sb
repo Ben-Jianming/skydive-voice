@@ -1,0 +1,9 @@
+(version 1)
+(allow default)
+;; Applied before starting the interpreter. These restrictions are process local.
+(deny network*)
+(deny process-fork)
+(deny file-write*)
+(allow file-write-data (literal "/dev/null"))
+;; The worker checks this denial before importing any installed package.
+(deny file-read-data (literal "/dev/zero"))

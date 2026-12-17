@@ -1,0 +1,79 @@
+"""Pipe peer for Swift tests. No third-party imports, audio playback or screen access."""
+import errno
+import os
+from pathlib import Path
+import socket
+import struct
+import sys
+import time
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "Qwen"))
+import worker
+
+
+class Samples:
+    def __init__(self, size, value=0.125):
+        self.shape = (size,)
+        self.value = value
+
+    def tolist(self):
+        return [self.value, -self.value] * (self.shape[0] // 2)
+
+
+class FakeModel:
+    def __init__(self):
+        self.calls = []
+
+    def generate_custom_voice(self, *, text, speaker, language, instruct, stream, verbose, max_tokens):
+        assert speaker == "Serena" and language == "Chinese" and "自然" in instruct
+        assert not stream and not verbose and max_tokens == 512
+        self.calls.append(text)
+        yield SimpleNamespace(sample_rate=24000, audio=Samples(2400 * len(self.calls)))
+
+
+def main():
+    worker.require_isolation()
+    assert not any(k in os.environ for k in ("HF_TOKEN", "HTTP_PROXY", "PYTHONPATH"))
+    assert len(sys.argv) == 2
+    # Only bind an ephemeral loopback port to check that the process sandbox refuses it.
+    # No connection is made, and no data is ever sent over a socket.
+    try:
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+    except OSError as error:
+        assert error.errno == errno.EPERM
+    else:
+        return 2
+    mode = Path(sys.argv[1]).name
+    out = sys.stdout.buffer
+    if mode == "normal":
+        return worker.serve(FakeModel(), sys.stdin.buffer, out)
+    if mode == "loading":
+        time.sleep(4)
+        return 2
+    if mode in {"DEPS", "SAFE", "FILE", "FAIL", "oops"}:
+        out.write(mode.encode("ascii"))
+        return 1
+    out.write(b"SV01")
+    out.flush()
+    n, = struct.unpack(">I", sys.stdin.buffer.read(4))
+    assert 0 < n <= 384
+    assert sys.stdin.buffer.read(n).decode("utf-8") == "模拟。"
+    if mode == "timeout":
+        time.sleep(4)
+    elif mode == "oversize":
+        out.write(b"\xff" * 4)
+    elif mode == "truncated":
+        out.write(struct.pack(">I", 4844) + b"RIFF")
+    elif mode == "error":
+        out.write(bytes(4))
+    elif mode == "broken":
+        out.write(struct.pack(">I", 4844) + bytes(4844))
+    else:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
