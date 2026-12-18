@@ -1,4 +1,4 @@
-"""Check our freshly built preview image, without starting the app or installing it."""
+"""Check a local or Xcode-exported disk image without starting or installing the app."""
 
 import hashlib
 import os
@@ -29,6 +29,18 @@ def inspect(app):
     base = app / "Contents"
     allowed = {"Info.plist", "MacOS/SkydiveVoice", "_CodeSignature/CodeResources",
                "Resources/Reader.icns", "Resources/Guide.txt"}
+    # Xcode emits this fixed record during archive. The Swift-only build omits it.
+    package_info = base / "PkgInfo"
+    if package_info.exists():
+        require(not package_info.is_symlink() and package_info.is_file()
+                and package_info.read_bytes() == b"APPL????", "unexpected PkgInfo")
+        allowed.add("PkgInfo")
+    # A stapled app carries its notarization ticket outside _CodeSignature.
+    ticket = base / "CodeResources"
+    if ticket.exists():
+        require(not ticket.is_symlink() and ticket.is_file(), "unexpected ticket type")
+        run("/usr/bin/xcrun", "stapler", "validate", app)
+        allowed.add("CodeResources")
     allowed.update("Resources/Qwen/" + name for name in WORKER)
     files = set()
     for path in app.rglob("*"):
@@ -48,7 +60,11 @@ def inspect(app):
             "guide mismatch")
     info = plistlib.loads((base / "Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == "io.github.ben-jianming.SkydiveVoice", "wrong app ID")
-    require(info["CFBundleShortVersionString"] == "0.2" and info["CFBundleVersion"] == "3", "wrong build")
+    expected = plistlib.loads((ROOT / "Tools/Info.plist").read_bytes())
+    for key in ("CFBundleShortVersionString", "CFBundleVersion"):
+        require(info.get(key) and info[key] == expected[key], "wrong build metadata")
+    require(info["CFBundleDisplayName"] == "Skydive Voice", "unexpected display name")
+    require(info.get("SkydiveVoiceReaderLease") is True, "missing reader lock marker")
     require(info["LSMinimumSystemVersion"] == "15.0" and info["LSUIElement"], "wrong app metadata")
     binary = base / "MacOS" / info["CFBundleExecutable"]
     require(os.access(binary, os.X_OK), "not executable")
@@ -64,6 +80,7 @@ def inspect(app):
 
 
 def check(image):
+    require(image.name == "Skydive-Voice-macOS-universal.dmg", "unexpected DMG name")
     digest = hashlib.sha256(image.read_bytes()).hexdigest()
     checksum = image.with_suffix(".dmg.sha256")
     require(checksum.read_text().strip() == digest + "  " + image.name, "incorrect DMG checksum")

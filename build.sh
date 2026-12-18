@@ -19,7 +19,7 @@ done
 work=$(mktemp -d "$PWD/.build/compile.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 if [[ $# == 1 ]]; then umask 022; fi
-sources=(Sources/{Dashboard,Labels,MemoryPressure,Monitor,Overlay,PipeSession,QwenVoice,Reader,Reading,Speech}.swift)
+sources=(Sources/{ContinuousSpeech,Dashboard,Labels,MemoryPressure,Monitor,Overlay,PipeSession,QwenVoice,Reader,ReaderLease,Reading,Speech}.swift)
 compiler=(/usr/bin/swiftc -swift-version 6 -parse-as-library -warnings-as-errors -module-cache-path "$PWD/.build/swift")
 "${compiler[@]}" "${sources[@]}" Tools/Draw.swift -o "$work/draw"
 "$work/draw" "$work/Reader.iconset"
@@ -32,7 +32,6 @@ cp -X Qwen/{worker.py,model.json,requirements.lock,offline.sb} "$bundle/Resource
 if [[ $# == 1 ]]; then
     # The DMG contains only files explicitly staged here. Do not copy a developer's .app.
     /usr/bin/plutil -replace CFBundleIdentifier -string io.github.ben-jianming.SkydiveVoice "$bundle/Info.plist"
-    /usr/bin/plutil -replace CFBundleVersion -string 3 "$bundle/Info.plist"
     /usr/bin/plutil -replace NSScreenCaptureUsageDescription -string \
         '仅识别 Skydive 的新回复气泡，图片在这台 Mac 上处理。可以不授权，仅试听固定例句。' "$bundle/Info.plist"
     cp -X Qwen/model.sha256 "$bundle/Resources/Qwen/"
@@ -49,15 +48,13 @@ if [[ $# == 1 ]]; then
     /usr/bin/codesign --force --sign - --options runtime --timestamp=none "$app"
     /usr/bin/codesign --verify --strict --all-architectures "$app"
 
-    version=$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$bundle/Info.plist")
-    [[ "$version" =~ ^[0-9]+\.[0-9]+$ ]]
-    file="Skydive-Voice-$version-macOS-universal.dmg"
+    file="Skydive-Voice-macOS-universal.dmg"
     stage="$work/volume"
     mkdir "$stage"
     mv "$app" "$stage/"
     ln -s /Applications "$stage/Applications"
     cp -X Tools/Guide.txt "$stage/安装说明.txt"
-    /usr/bin/hdiutil create -quiet -srcfolder "$stage" -volname "Skydive Voice $version" \
+    /usr/bin/hdiutil create -quiet -srcfolder "$stage" -volname "Skydive Voice" \
         -fs HFS+ -format UDZO -nospotlight -noanyowners "$work/$file"
     /usr/bin/hdiutil verify -quiet "$work/$file"
     destination=$(mktemp -d "$PWD/dist/Voice.XXXXXX")

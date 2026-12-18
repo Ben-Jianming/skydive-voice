@@ -21,6 +21,8 @@ struct Mark: View {
 }
 
 struct Dashboard: View {
+    static let title = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+        ?? "Skydive Voice"
     @ObservedObject var reader: Reader
     var hide: () -> Void
     @State private var confirmSerena = false
@@ -31,13 +33,14 @@ struct Dashboard: View {
     }
     var voiceDetail: String {
         if let issue = reader.voiceIssue { return issue }
-        guard reader.serena else { return "默认使用 macOS 语音。Serena 需要另备本机模型。" }
+        guard reader.serena else { return "当前使用系统语音。开启 Serena，让她用同一种声音说中文和英文。" }
         switch reader.modelState {
         case .warming: return "新回复会按序等候。如系统询问，请确认模型文件夹访问权限。"
-        case .ready: return "空闲 90 秒后释放模型，内存紧张时会提前释放。"
-        case .released: return "下一条中文短句到来时会重新加载模型。"
-        case .loading: return "正在为当前中文短句准备本机语音。"
-        case .constrained: return "内存压力恢复正常后，下次朗读会按需加载。"
+        case .ready: return "中英文都由 Serena 朗读。空闲 90 秒后释放模型。"
+        case .released: return "下次朗读时会重新加载 Serena。"
+        case .loading: return "正在本机为这条回复准备 Serena 语音。"
+        case .constrained: return "内存压力恢复正常后，Serena 会继续朗读。"
+        case .failed: return "可以重试 Serena，或手动改用系统语音。"
         }
     }
     var detail: String {
@@ -48,9 +51,14 @@ struct Dashboard: View {
             return
                 "首次识别可能需要一分钟。已经显示的气泡不会重读。"
         case .ready:
-            return
-                "自动朗读新回复，英文和中英混合句由系统按原文分段朗读。"
+            return reader.serena
+                ? "中文、英文和中英混句都由 Serena 朗读，切换语言时保留同一声线。"
+                : "新回复由系统语音按原文顺序朗读，自动切换普通话和英语。"
         case .paused: return "已停止读屏。可以先试听固定例句，或开始自动朗读新回复。"
+        case .legacy:
+            return "检测到 \(reader.legacyNames)。请确认这些窗口均已暂停读屏。隐藏窗口仍可能继续朗读。"
+        case .busy: return "请先暂停另一份应用的读屏，再点“开始读屏”。"
+        case .lockError: return "为避免两份应用重复朗读，本次未开始读屏。请稍后重试。"
         case .permission:
             return
                 "请在系统设置中允许 Skydive Voice 录屏，再点“检查权限”。无需授权即可试听固定例句。"
@@ -63,7 +71,7 @@ struct Dashboard: View {
             HStack(spacing: 14) {
                 Mark().accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Skydive Voice 0.2").font(
+                    Text(Self.title).font(
                         .system(size: 23, weight: .semibold, design: .rounded))
                     Text("中文  /  English").font(.system(size: 14, weight: .medium)).foregroundStyle(
                         .secondary)
@@ -97,7 +105,7 @@ struct Dashboard: View {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
                     Toggle(
-                        "Serena · 本机中文",
+                        "Serena · 中英同一声线",
                         isOn: Binding(
                             get: { reader.serena },
                             set: { value in
@@ -106,8 +114,9 @@ struct Dashboard: View {
                         )
                     ).toggleStyle(.switch).tint(accent)
                     Spacer()
-                    Button("试听中文") { reader.preview() }
-                        .disabled(reader.speaking != nil || CommandLine.arguments.contains("--silent"))
+                    Button(reader.serena ? "试听中英" : "试听中文") { reader.preview() }
+                        .disabled(reader.speaking != nil || reader.modelState == .failed ||
+                                  CommandLine.arguments.contains("--silent"))
                 }
                 HStack(spacing: 7) {
                     if reader.serena {
@@ -124,13 +133,20 @@ struct Dashboard: View {
                         .foregroundStyle(reader.voiceIssue == nil ? Color.secondary : .orange)
                         .fixedSize(horizontal: false, vertical: true)
                 }.font(.callout).frame(minHeight: 38, alignment: .leading)
+                if reader.modelState == .failed {
+                    HStack {
+                        Button("重试 Serena") { reader.retrySerena() }
+                        Button("改用系统语音") { reader.useSystemForWaiting() }
+                            .help("关闭 Serena，用系统普通话和英语朗读尚未开始的内容。")
+                    }
+                }
             }
-            .alert("本次使用 Serena 朗读纯中文？", isPresented: $confirmSerena) {
+            .alert("中英文都用 Serena 朗读？", isPresented: $confirmSerena) {
                 Button("取消", role: .cancel) {}
                 Button("仅本次启用") { reader.setSerena(true) }
             } message: {
                 Text(
-                    "开启后会在本机静默预热 Qwen3-TTS，等待时约占 2.8 GiB 内存，空闲 90 秒后释放。内存紧张、英文、混合句及长句使用系统语音。切换会清空队列，失败时自动回退，不会下载文件。"
+                    "Serena 在本机用同一种声音朗读整句。开启后会静默预热，待机约占 2.8 GiB，空闲 90 秒后释放。内存紧张时会等候，合成失败会提示你选择，已开始的片段不重读。切换会清空队列，不会下载文件。"
                 )
             }
             HStack(spacing: 12) {
@@ -142,11 +158,13 @@ struct Dashboard: View {
             }
             HStack(spacing: 10) {
                 Button {
-                    if reader.running { reader.stop() } else { reader.start() }
+                    if reader.running { reader.stop() }
+                    else { reader.start(acknowledgeLegacy: reader.state == .legacy) }
                 } label: {
                     Label(
                         reader.running
-                            ? "暂停读屏" : reader.state == .permission ? "检查权限" : "开始读屏",
+                            ? "暂停读屏" : reader.state == .legacy ? "旧版已暂停，继续"
+                            : reader.state == .permission ? "检查权限" : "开始读屏",
                         systemImage: reader.running ? "pause.fill" : "play.fill"
                     )
                     .frame(minWidth: 108)

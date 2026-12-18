@@ -35,9 +35,13 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         var finished = false
         var audio: Speaking?
         var failure: VoiceFailure?
-        speaker.fallback = { reason in
+        speaker.failure = { reason in
             failure = reason
-            print("fallback=\(reason.description)")
+            print("failure=\(reason.description)")
+        }
+        speaker.interruptedPlayback = {
+            failure = .playback
+            print("playback interrupted, no replay")
         }
         let enabled = ContinuousClock.now
         speaker.modelChanged = { state in
@@ -61,7 +65,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         speaker.missingVoice = { _ in print("system voice unavailable") }
         speaker.changed = { state in
             guard let state else { finished = true; return }
-            if state != .requesting {
+            if state == .serena || state == .system(.mandarin) {
                 audio = state
                 print("route=\(state.title) playback_start=\(start.duration(to: .now))")
                 fflush(nil)
@@ -112,7 +116,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         host.sizingOptions = [.preferredContentSize, .minSize, .maxSize]
         window = NSWindow(contentViewController: host)
         window.styleMask = [.titled, .closable, .miniaturizable]
-        window.title = "Skydive Voice 0.2"
+        window.title = Dashboard.title
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
@@ -131,7 +135,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let name =
             reader.speaking != nil ? "speaker.wave.2.fill" : (reader.running ? "waveform" : "pause.circle")
         item.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "Skydive Voice")
-        item.button?.toolTip = "Skydive Voice 0.2 — " + reader.state.rawValue
+        item.button?.toolTip = window.title + " — " + reader.state.rawValue
             + (reader.serena ? " · " + reader.modelState.title : "")
     }
 

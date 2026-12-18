@@ -1,25 +1,33 @@
 import Foundation
 
 @MainActor
-private final class FakeOutput: SpeechOutput {
+final class FakeOutput: SpeechOutput {
     var events = [String]()
     var rates = [Double]()
+    var systemParts = [Passage]()
+    var holdSystem = false
+    var pendingSystem: (() -> Void)?
     var missing: Language?
     var playback: Bool? = true
     var hold = false
     var pending: ((Bool) -> Void)?
+    var acceptedWAVs = 0
+    var audio = [Data]()
 
     func system(_ part: Passage, speed: Double, done: @escaping () -> Void) -> Bool {
+        systemParts.append(part)
         events.append(part.text)
         rates.append(speed)
         if missing == part.language { return false }
-        done()
+        if holdSystem { pendingSystem = done } else { done() }
         return true
     }
     func wav(_ data: Data, speed: Double, done: @escaping (Bool) -> Void) -> Bool {
         events.append("wav")
         rates.append(speed)
         guard let playback else { return false }
+        acceptedWAVs += 1
+        audio.append(data)
         if hold { pending = done } else { done(playback) }
         return true
     }
@@ -27,7 +35,7 @@ private final class FakeOutput: SpeechOutput {
 }
 
 @MainActor
-private final class FakeEngine: MandarinEngine {
+final class FakeEngine: SerenaEngine {
     var onIdle: (() -> Void)?
     var preloads = 0
     var holdPreload = false
@@ -37,6 +45,8 @@ private final class FakeEngine: MandarinEngine {
     var rendering: CheckedContinuation<Void, Never>?
     var texts = [String]()
     var failure: VoiceFailure?
+    var audio = Data([1])
+    var onRender: ((String) -> Void)?
     var delay = false
     func preload() async throws {
         preloads += 1
@@ -44,10 +54,11 @@ private final class FakeEngine: MandarinEngine {
     }
     func render(_ text: String) async throws -> Data {
         texts.append(text)
+        onRender?(text)
         if holdRender { await withCheckedContinuation { rendering = $0 } }
         if delay { try? await Task.sleep(for: .seconds(3)) }
         if let failure { throw failure }
-        return Data([1])
+        return audio
     }
     func stop() { stops += 1 }
 }
@@ -81,8 +92,20 @@ struct VoiceTests {
 
     static func main() async {
         do {
+            if CommandLine.arguments.last == "--probe-lease" {
+                do {
+                    let lock = try ReaderLease(directory: scratch)
+                    withExtendedLifetime(lock) { exit(0) }
+                } catch ReaderLease.Failure.busy { exit(2) }
+            }
             try installLocations()
+            try readerCoordination()
+            replySequences()
+            try await automaticSpeech()
             try await routing()
+            try await mixedReplies()
+            mixedReflow()
+            try await continuousSpeech()
             try await pipes()
             try await preloadLifecycle()
             try await pressureChecks()
@@ -101,7 +124,7 @@ struct VoiceTests {
         let project = scratch.appendingPathComponent("Project/.runtime")
         let localApp = project.appendingPathComponent("builds/Voice.xxxxxx/Skydive Voice.app")
         let apps = scratch.appendingPathComponent("Applications/Skydive Voice.app")
-        let preview = "local.skydive-voice.preview.v02"
+        let preview = "local.skydive-voice.preview.v024"
         for app in [apps, localApp, scratch.appendingPathComponent("Downloads/改名.app")] {
             let root = try WorkerConfig.runtimeRoot(id: WorkerConfig.distributionID, app: app, support: support)
             check(root.path == expected.path, "DMG ignores neighboring runtimes")
@@ -134,20 +157,24 @@ struct VoiceTests {
         speaker.speed = 0.8
         out.events = []
         out.rates = []
+        out.systemParts = []
         let long = String(repeating: "好", count: 97)
         let noisy = "文字<|测试|>"
+        var failures = [VoiceFailure]()
+        speaker.failure = { failures.append($0) }
         speaker.read(["Bonjour", bilingual, "123", long, noisy, Trial.sentence, "Done"])
-        try await eventually { out.events.last == "Done" }
-        check(fake.texts == [Trial.sentence], "pure Mandarin only")
-        check(out.events == ["Bonjour"] + split + ["123", long, noisy, "wav", "Done"], "queue order")
-        check(out.rates.allSatisfy { $0 == 0.8 }, "rate reaches both playback paths")
-        check(QwenVoice.accepts("一百零一。") && QwenVoice.accepts("繁體第 3 課。"), "Han")
-        for reject in ["", "abc", "123", noisy, long, "甲\u{0}乙", bilingual, "漢ＡＢＣ"] {
+        try await eventually { out.acceptedWAVs == 7 }
+        check(fake.texts == ["Bonjour", bilingual, "123", String(long.prefix(49)), String(long.suffix(48)),
+                             Trial.sentence, "Done"], "Serena receives every language, in order")
+        check(out.systemParts.isEmpty && failures == [.input], "unsupported content never changes voice")
+        check(out.rates.allSatisfy { $0 == 0.8 }, "rate reaches the WAV player exactly once")
+        for valid in ["一百零一。", "繁體第 3 課。", "abc", "123", bilingual, "漢ＡＢＣ", "café"] {
+            check(QwenVoice.accepts(valid), "supported bilingual input")
+        }
+        for reject in ["", "...", noisy, long, "甲\u{0}乙", "英\u{202e}文"] {
             check(!QwenVoice.accepts(reject), "reject unsuitable input")
         }
 
-        var failures = [VoiceFailure]()
-        speaker.fallback = { failures.append($0) }
         for problem in [VoiceFailure.model, .packages, .timeout, .isolation, .audio, .unavailable] {
             failures = []
             fake.texts = []
@@ -155,19 +182,28 @@ struct VoiceTests {
             fake.failure = problem
             speaker.setSerena(true)
             speaker.read(["甲", "乙", "last"])
+            try await eventually { speaker.modelState == .failed }
+            check(speaker.useSerena && out.events.isEmpty, "failure never switches to system by itself")
+            speaker.useSystemForWaiting()
             try await eventually { out.events.last == "last" }
-            check(failures == [problem] && !speaker.useSerena, "one failure disables until opt-in")
+            check(failures == [problem] && !speaker.useSerena, "explicit fallback switches mode")
             check(fake.texts == ["甲"] && out.events == ["甲", "乙", "last"], "retry once and drain")
         }
         fake.failure = nil
-        for mode: Bool? in [nil, false] {
-            out.events = []
-            out.playback = mode
-            speaker.setSerena(true)
-            speaker.read(["音乐"])
-            try await eventually { !speaker.useSerena }
-            check(out.events == ["wav", "音乐"] && failures.last == .playback, "playback fallback")
-        }
+        out.events = []
+        out.playback = nil
+        speaker.setSerena(true)
+        speaker.read(["音乐"])
+        try await eventually { speaker.modelState == .failed }
+        speaker.useSystemForWaiting()
+        check(out.events == ["wav", "音乐"] && failures.last == .playback, "failed start falls back")
+        out.events = []
+        out.playback = false
+        speaker.setSerena(true)
+        speaker.read(["音乐", "Next"])
+        try await eventually { out.events.count == 2 }
+        check(out.events == ["wav", "wav"] && speaker.useSerena && fake.texts.suffix(2) == ["音乐", "Next"],
+              "late interruption never repeats")
         out.playback = true
         out.hold = true
         speaker.setSerena(true)
@@ -198,7 +234,7 @@ struct VoiceTests {
         let out = FakeOutput()
         let speaker = Speaker(output: out, engine: fake)
         var failures = [VoiceFailure]()
-        speaker.fallback = { failures.append($0) }
+        speaker.failure = { failures.append($0) }
         fake.holdPreload = true
         speaker.prepareSerena()
         check(fake.preloads == 0 && speaker.modelState == .released, "default is off")
@@ -208,11 +244,11 @@ struct VoiceTests {
         try await eventually { fake.pending.count == 1 }
         check(speaker.modelState == .warming && out.events.isEmpty, "opt-in is silent")
         speaker.read(["Hello", "一", "two", "三"])
-        check(out.events == ["Hello"] && fake.texts.isEmpty, "hold Chinese in order during startup")
+        check(out.events.isEmpty && fake.texts.isEmpty, "both languages wait for the same voice")
         fake.pending.removeFirst().resume()
         try await eventually { out.events.count == 4 }
         speaker.prepareSerena()
-        check(out.events == ["Hello", "wav", "two", "wav"] && fake.texts == ["一", "三"]
+        check(out.events == ["wav", "wav", "wav", "wav"] && fake.texts == ["Hello", "一", "two", "三"]
               && fake.preloads == 1 && speaker.modelState == .ready, "one preload, FIFO, no replay")
 
         // A pause cancels the queued reply. A late error must not poison a new session.
@@ -232,34 +268,38 @@ struct VoiceTests {
         check(speaker.modelState == .constrained, "release idle model on warning")
         speaker.prepareSerena()
         speaker.read(["内存"])
-        check(out.events.last == "内存" && fake.preloads == 3, "no preload while under pressure")
+        check(out.events.count == 4 && fake.preloads == 3, "wait without changing voices under pressure")
         speaker.memoryPressureChanged(false)
-        check(speaker.modelState == .released && fake.preloads == 3, "no automatic reload loop")
+        try await eventually { out.events.count == 5 }
+        check(fake.texts.last == "内存" && fake.preloads == 3, "resume directly, no reload loop")
+        speaker.stop()
         speaker.prepareSerena()
         try await eventually { fake.pending.count == 1 }
         speaker.read(["保留", "next"])
         speaker.memoryPressureChanged(true)
         fake.pending.removeFirst().resume()
         await Task.yield()
-        check(out.events.suffix(2) == ["保留", "next"] && speaker.modelState == .constrained
+        check(out.events.count == 5 && speaker.modelState == .constrained
               && speaker.useSerena, "pressure during warmup preserves each queued reply")
         speaker.memoryPressureChanged(false)
         speaker.read(["恢复"])
-        try await eventually { out.events.last == "wav" }
-        check(fake.texts.last == "恢复" && fake.preloads == 4, "demand goes directly to synthesis")
+        try await eventually { out.events.count == 8 }
+        check(fake.texts.suffix(3) == ["保留", "next", "恢复"] && fake.preloads == 4 &&
+              out.systemParts.isEmpty, "resume queued replies using Serena only")
         speaker.stop()
         speaker.prepareSerena()
         try await eventually { fake.pending.count == 1 }
         speaker.read(["甲", "乙", "end"])
         fake.pending.removeFirst().resume(throwing: VoiceFailure.model)
-        try await eventually { !speaker.useSerena }
+        try await eventually { speaker.modelState == .failed }
+        speaker.useSystemForWaiting()
         check(failures == [.model] && out.events.suffix(3) == ["甲", "乙", "end"]
               && fake.texts.last == "恢复", "failed preload falls back once in order")
         let count = out.events.count
         speaker.setSerena(true)
         try await eventually { fake.pending.count == 1 }
         fake.pending.removeFirst().resume(throwing: VoiceFailure.packages)
-        try await eventually { !speaker.useSerena }
+        try await eventually { speaker.modelState == .failed }
         check(failures == [.model, .packages] && out.events.count == count, "no audio on idle failure")
     }
 
@@ -290,8 +330,8 @@ struct VoiceTests {
         fake.rendering?.resume()
         fake.rendering = nil
         try await eventually { speaker.modelState == .constrained }
-        check(out.events == ["wav", "下一句"] && fake.stops == 3 && speaker.useSerena,
-              "release after synthesis and preserve the next reply via macOS")
+        check(out.events == ["wav"] && fake.stops == 3 && speaker.useSerena,
+              "release after synthesis without handing the next reply to macOS")
         speaker.setSerena(false)
         check(speaker.modelState == .released && !speaker.useSerena, "switch off while under pressure")
     }
@@ -303,7 +343,7 @@ struct VoiceTests {
         speaker.setSerena(true)
         speaker.read(["中文", "English", "测试"])
         try await eventually { out.events.count == 3 }
-        check(engine.launchModes == [true] && out.events == ["wav", "English", "wav"]
+        check(engine.launchModes == [true] && out.events == ["wav", "wav", "wav"]
               && speaker.modelState == .ready, "reply during handshake waits for single pipe")
         speaker.stop()
         check(!engine.hasWorker, "pause closes warm worker")
@@ -326,10 +366,12 @@ struct VoiceTests {
         let timeout = QwenVoice(mock: try config("loading"), startup: .milliseconds(100))
         let failure = Speaker(output: out, engine: timeout)
         var reason: VoiceFailure?
-        failure.fallback = { reason = $0 }
+        failure.failure = { reason = $0 }
         failure.setSerena(true)
         failure.read(["超时", "finish"])
         try await eventually { reason != nil }
+        check(failure.useSerena && out.events.count == 4, "timeout stays silent")
+        failure.useSystemForWaiting()
         check(reason == .timeout && !timeout.hasWorker && !failure.useSerena
               && out.events.suffix(2) == ["超时", "finish"], "warmup timeout drains once")
     }
@@ -353,10 +395,12 @@ struct VoiceTests {
         let out = FakeOutput()
         let fallback = Speaker(output: out, engine: denied)
         var reason: VoiceFailure?
-        fallback.fallback = { reason = $0 }
+        fallback.failure = { reason = $0 }
         fallback.setSerena(true)
         fallback.read(["保留"])
         try await eventually { reason != nil }
+        check(fallback.useSerena && out.events.isEmpty, "access denial never changes voice automatically")
+        fallback.useSystemForWaiting()
         check(reason == .access && out.events == ["保留"] && denied.launchModes.isEmpty,
               "denied access uses macOS before starting Python")
 
@@ -429,22 +473,27 @@ struct VoiceTests {
         let out = FakeOutput()
         let speaker = Speaker(output: out, engine: engine)
         speaker.setSerena(true)
-        var tracker = ReplyTracker(readInitial: false)
+        var tracker = ReplyTracker()
         let old = LabelText(text: "原有内容", x: 150, y: 30)
         var fresh = LabelText(text: "模拟新回复。", x: 150, y: 80)
-        speaker.read(tracker.update([old], at: 0))
-        speaker.read(tracker.update([old, fresh], at: 1))
+        tracker.update([old], window: 1, readInitial: false, at: 0)
+        tracker.update([old, fresh], window: 1, readInitial: false, at: 1)
+        speaker.readReplies(tracker.takeReady(at: 1.8))
         fresh = LabelText(text: fresh.text, x: fresh.x + 5, y: fresh.y)
-        speaker.read(tracker.update([old, fresh], at: 2))
+        tracker.update([old, fresh], window: 1, readInitial: false, at: 2)
+        speaker.readReplies(tracker.takeReady(at: 3))
         speaker.read(["English"])
-        try await eventually { out.events.last == "English" }
-        check(out.events == ["wav", "English"] && speaker.useSerena, "bubble to pipe, exactly once")
+        try await eventually { out.events.count == 2 }
+        check(out.events == ["wav", "wav"] && speaker.useSerena, "bubble to pipe, exactly once")
         speaker.stop()
         let broken = QwenVoice(mock: try config("broken"))
         let fallback = Speaker(output: out, engine: broken)
         fallback.setSerena(true)
         out.events = []
         fallback.read(["模拟。", "接下来。", "Done"])
+        try await eventually { fallback.modelState == .failed }
+        check(out.events.isEmpty, "corrupt frame cannot silently lead to a second voice")
+        fallback.useSystemForWaiting()
         try await eventually { out.events.last == "Done" }
         check(out.events == ["模拟。", "接下来。", "Done"] && !fallback.useSerena,
               "corrupt pipe frame falls back in order")

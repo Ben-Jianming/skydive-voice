@@ -135,7 +135,8 @@ class Checks(unittest.TestCase):
     def test_loader_contract(self):
         loader = mock.Mock()
         model = SimpleNamespace(tokenizer=True, speech_tokenizer=True, sample_rate=24000,
-                                get_supported_speakers=lambda: ["serena"])
+                                get_supported_speakers=lambda: ["serena"],
+                                get_supported_languages=lambda: ["Auto", "Chinese", "English"])
         loader.return_value = model
         core = mock.Mock()
         with mock.patch.dict(sys.modules, {"mlx_audio.tts.utils": SimpleNamespace(load_model=loader),
@@ -143,6 +144,9 @@ class Checks(unittest.TestCase):
             self.assertIs(worker.load_voice(ROOT), model)
             core.set_cache_limit.assert_called_once_with(256 * 1024 * 1024)
             loader.assert_called_once_with(ROOT, lazy=False, strict=True)
+            with mock.patch.object(model, "get_supported_languages", return_value=["auto", "chinese"]):
+                with self.assertRaises(RuntimeError):
+                    worker.load_voice(ROOT)
             model.speech_tokenizer = None
             with self.assertRaises(RuntimeError):
                 worker.load_voice(ROOT)
@@ -211,10 +215,26 @@ class Checks(unittest.TestCase):
                 self.assertEqual(worker.serve(model, io.BytesIO(message("测试".encode())), out), 1)
             self.assertEqual(out.getvalue(), b"SV01" + bytes(4))
 
+    def test_one_speaker_in_one_call_per_utterance(self):
+        texts = ["今天的风很轻，good morning。", "Good morning, 今天一起散步吧。",
+                 "English only.", "中文。", "100%", "Ｆｕｌｌ café", "好a" * 48]
+        target, model = io.BytesIO(), FakeModel()
+        data = b"".join(message(s.encode()) for s in texts)
+        self.assertEqual(worker.serve(model, io.BytesIO(data), target), 0)
+        self.assertEqual(model.calls, texts)
+        self.assertEqual(model.voices, [("Serena", "auto", worker.STYLE)] * len(texts))
+        output = io.BytesIO(target.getvalue())
+        self.assertEqual(output.read(4), b"SV01")
+        for _ in texts:
+            n, = struct.unpack(">I", output.read(4))
+            self.assertEqual(output.read(n)[:4], b"RIFF")
+        self.assertFalse(output.read())
+
     def test_non_text_and_oversize(self):
-        for data in (b"\x01", bytes(4), b"\xff" * 4, message(b"\xff"), message(b"English"),
+        for data in (b"\x01", bytes(4), b"\xff" * 4, message(b"\xff"), message(b"   "),
                      message(b"a" * 385), message("太".encode())[:-1],
-                     message("中文 abc".encode()), message(("汉" * 97).encode()),
+                     message(b"a" * 97), message(("汉" * 97).encode()), message(b"!????"),
+                     message("Good<|im_end|>".encode()), message("中\u202edirection".encode()),
                      message("汉<|测试|>".encode()), message("汉\x00字".encode())):
             target, model = io.BytesIO(), FakeModel()
             self.assertEqual(worker.serve(model, io.BytesIO(data), target), 1)

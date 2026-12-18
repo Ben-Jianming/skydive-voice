@@ -13,19 +13,22 @@ enum Voice {
 
 enum Speaking: Equatable {
     case system(Language)
-    case requesting, serena
+    case requesting, serena, waiting
     var title: String {
         switch self {
-        case .system(.mandarin): return "正在朗读普通话"
-        case .system(.english): return "正在朗读英语"
+        case .system(.mandarin): return "正在朗读 · 系统普通话"
+        case .system(.english): return "正在朗读 · 系统英语"
         case .requesting: return "正在本机合成语音…"
         case .serena: return "正在朗读 · Serena"
+        case .waiting: return "等待 Serena 恢复…"
         }
     }
 }
 
 @MainActor protocol SpeechOutput: AnyObject {
     func system(_ part: Passage, speed: Double, done: @escaping () -> Void) -> Bool
+    // false = no audio was started, safe to fall back. After accepting a WAV,
+    // even a failed completion may follow audible samples. Never replay it.
     func wav(_ data: Data, speed: Double, done: @escaping (Bool) -> Void) -> Bool
     func stop()
 }
@@ -99,7 +102,7 @@ final class MacOutput: NSObject, SpeechOutput, AVSpeechSynthesizerDelegate, AVAu
 }
 
 @MainActor
-protocol MandarinEngine: AnyObject {
+protocol SerenaEngine: AnyObject {
     var onIdle: (() -> Void)? { get set }
     func preload() async throws
     func render(_ text: String) async throws -> Data
@@ -107,7 +110,7 @@ protocol MandarinEngine: AnyObject {
 }
 
 enum SerenaState: Equatable {
-    case released, warming, loading, ready, constrained
+    case released, warming, loading, ready, constrained, failed
 
     var title: String {
         switch self {
@@ -115,29 +118,29 @@ enum SerenaState: Equatable {
         case .warming: return "正在静默预热…"
         case .loading: return "正在加载模型…"
         case .ready: return "Serena 已就绪"
-        case .constrained: return "内存紧张，暂用系统语音"
+        case .constrained: return "内存紧张，等待恢复"
+        case .failed: return "Serena 已暂停"
         }
     }
 }
 
 enum Trial {
     // Used for both voices and the offline benchmark. Never populated from OCR.
+    static let bilingual = "今天的风很轻，good morning。"
     static let sentence = "今天的天气真不错。等忙完了，我们一起去河边散散步，好吗？"
 }
 
 @MainActor
 final class Speaker {
     private let output: SpeechOutput
-    private let engine: MandarinEngine
-    private struct Job {
-        let passage: Passage
-        let canUseSerena: Bool
-    }
-    private var queue = [Job]()
+    private let engine: SerenaEngine
+    private let pressure: MemoryPressureMonitor?
+    private var queue = SpeechQueue()
     private var job: UUID?
+    private var activeKeys = Set<String>()
+    private var prepared: (clip: SpeechQueue.Clip, audio: Data)?
     private var request: Task<Void, Never>?
     private var preparation: Task<Void, Never>?
-    private let pressure: MemoryPressureMonitor?
     private var constrained = false
     private(set) var useSerena = false
     private(set) var modelState: SerenaState = .released {
@@ -151,9 +154,10 @@ final class Speaker {
     var speed = 1.0
     var changed: ((Speaking?) -> Void)?
     var missingVoice: ((Language) -> Void)?
-    var fallback: ((VoiceFailure) -> Void)?
+    var failure: ((VoiceFailure) -> Void)?
+    var interruptedPlayback: (() -> Void)?
 
-    init(output: SpeechOutput, engine: MandarinEngine, pressure: MemoryPressureMonitor? = nil) {
+    init(output: SpeechOutput, engine: SerenaEngine, pressure: MemoryPressureMonitor? = nil) {
         self.output = output
         self.engine = engine
         self.pressure = pressure
@@ -170,11 +174,11 @@ final class Speaker {
         stop()
         useSerena = enabled
         if enabled { prepareSerena() }
-        else { modelState = .released }
     }
 
     func prepareSerena() {
-        guard useSerena, preparation == nil, request == nil, modelState != .ready else { return }
+        guard useSerena, preparation == nil, request == nil,
+              modelState == .released || modelState == .constrained else { return }
         if let current = pressure?.read() { constrained = current }
         guard !constrained else { modelState = .constrained; return }
         preparation = Task { [weak self, engine] in
@@ -188,9 +192,7 @@ final class Speaker {
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 self.preparation = nil
-                self.disableSerena(error as? VoiceFailure ?? .unavailable)
-                // Any waiting reply is still at the front of the queue.
-                if !self.queue.isEmpty { self.advance() }
+                self.hold(error as? VoiceFailure ?? .unavailable)
             }
         }
         modelState = .warming
@@ -198,15 +200,16 @@ final class Speaker {
 
     func memoryPressureChanged(_ elevated: Bool) {
         constrained = elevated
-        guard useSerena else { return }
+        guard useSerena, modelState != .failed else { return }
         if elevated {
-            // Let an active synthesis finish. A playing WAV no longer needs MLX.
+            // Let the active inference finish. An accepted WAV is independent of MLX.
             guard request == nil else { return }
             releaseModel()
             if !queue.isEmpty { advance() }
         } else if modelState == .constrained {
-            // Do not start a reload loop on alternating pressure notifications.
             modelState = .released
+            // Reload only for a waiting request, never in a pressure loop.
+            if !queue.isEmpty { advance() }
         }
     }
 
@@ -217,35 +220,66 @@ final class Speaker {
         modelState = constrained && useSerena ? .constrained : .released
     }
 
-    private func disableSerena(_ failure: VoiceFailure) {
-        useSerena = false
-        releaseModel()
-        fallback?(failure)
+    // A failure must not introduce a different speaker into a reply. Keep
+    // unstarted work available for an explicit retry or user-chosen fallback.
+    private func hold(_ reason: VoiceFailure) {
+        engine.stop()
+        modelState = .failed
+        if job == nil { changed?(nil) }
+        failure?(reason)
     }
 
+    func retrySerena() {
+        guard useSerena, modelState == .failed else { return }
+        modelState = .released
+        refreshPressure()
+        if queue.isEmpty { prepareSerena() } else { advance() }
+    }
+
+    func useSystemForWaiting() {
+        guard useSerena, modelState == .failed else { return }
+        useSerena = false
+        prepared = nil
+        queue.useSystem()
+        modelState = .released
+        advance()
+    }
+
+    private func refreshPressure() {
+        guard useSerena && (modelState == .released || modelState == .constrained) else { return }
+        if let current = pressure?.read() { constrained = current }
+        modelState = constrained ? .constrained : .released
+    }
+
+    // Explicit previews are repeatable. Only automatic replies have keys.
     func read(_ replies: [String]) {
-        if useSerena && (modelState == .released || modelState == .constrained),
-           let current = pressure?.read() {
-            constrained = current
-            modelState = current ? .constrained : .released
-        }
-        for text in replies {
-            let parts = Passage.split(text)
-            // A Chinese fragment in a bilingual reply must not opt the reply into Qwen.
-            for part in parts {
-                let eligible = useSerena && parts.count == 1 && part.language == .mandarin
-                    && QwenVoice.accepts(part.text)
-                queue.append(Job(passage: part, canUseSerena: eligible))
-            }
+        enqueue(replies.map { (text: $0, key: nil, edit: nil) })
+    }
+
+    func readReplies(_ replies: [Reply]) {
+        enqueue(replies.map { (text: $0.text, key: $0.key, edit: $0.edit) })
+    }
+
+    private func enqueue(_ replies: [(text: String, key: String?, edit: Reply.Edit?)]) {
+        guard !replies.isEmpty else { return }
+        refreshPressure()
+        let batch = UUID()
+        for (text, key, edit) in replies {
+            if let key, activeKeys.contains(key) { continue }
+            let accepted = queue.append(text, key: key, edit: edit, batch: key == nil ? UUID() : batch,
+                                        serena: useSerena)
+            if !accepted && useSerena { failure?(.input) }
         }
         advance()
     }
 
     func stop() {
         job = nil
+        activeKeys.removeAll()
         request?.cancel()
         request = nil
-        queue.removeAll()
+        prepared = nil
+        queue.clear()
         releaseModel()
         modelState = .released
         output.stop()
@@ -253,61 +287,102 @@ final class Speaker {
     }
 
     private func advance() {
-        guard job == nil else { return }
-        while let next = queue.first {
-            let useModel = useSerena && next.canUseSerena && !constrained
-            if useModel && preparation != nil {
-                changed?(.requesting)
-                return
-            }
-            let id = UUID()
-            job = id
-            queue.removeFirst()
-            let part = next.passage
-            if useModel {
-                if modelState != .ready { modelState = .loading }
-                changed?(.requesting)
-                request = Task { [weak self, engine, speed] in
-                    do {
-                        try Task.checkCancellation()
-                        let audio = try await engine.render(part.text)
-                        guard let self, self.job == id, !Task.isCancelled else { return }
-                        self.request = nil
-                        if self.constrained { self.releaseModel() }
-                        else { self.modelState = .ready }
-                        if !self.output.wav(audio, speed: speed, done: { [weak self] ok in
-                            self?.finish(id, part, failure: ok ? nil : .playback)
-                        }) {
-                            self.finish(id, part, failure: .playback)
-                        } else if self.job == id {
-                            // Report playback only after the audio device accepts it.
-                            self.changed?(.serena)
-                        }
-                    } catch {
-                        guard !Task.isCancelled else { return }
-                        self?.finish(id, part, failure: error as? VoiceFailure ?? .unavailable)
-                    }
-                }
-                return
-            }
-            changed?(.system(part.language))
-            if output.system(part, speed: speed, done: { [weak self] in
-                self?.finish(id, part, failure: nil)
-            }) { return }
-            job = nil
-            missingVoice?(part.language)
+        if request != nil {
+            if job == nil { changed?(.requesting) }
+            return
         }
-        changed?(nil)
+        guard modelState != .failed else {
+            if job == nil { changed?(nil) }
+            return
+        }
+        if let ready = prepared {
+            if queue.isCurrent(ready.clip) {
+                guard job == nil else { return }
+                prepared = nil
+                play(ready.clip, audio: ready.audio)
+                return
+            }
+            prepared = nil
+        }
+        while let clip = queue.next() {
+            if let language = clip.system {
+                guard job == nil else { return }
+                let id = begin(clip)
+                let part = Passage(language: language, text: clip.text)
+                if output.system(part, speed: speed, done: { [weak self] in self?.finish(id) }) {
+                    if job == id { changed?(.system(language)) }
+                    return
+                }
+                job = nil
+                activeKeys.removeAll()
+                missingVoice?(language)
+                continue
+            }
+            // At most one lookahead, only for automatic reading.
+            guard job == nil || clip.automatic else { return }
+            if job == nil { changed?(constrained ? .waiting : .requesting) }
+            if !constrained && preparation == nil { stage(clip) }
+            return
+        }
+        if job == nil { changed?(nil) }
     }
 
-    private func finish(_ id: UUID, _ part: Passage, failure: VoiceFailure?) {
+    private func stage(_ clip: SpeechQueue.Clip) {
+        if modelState == .released { modelState = .loading }
+        request = Task { [weak self, engine] in
+            do {
+                try Task.checkCancellation()
+                let audio = try await engine.render(clip.text)
+                guard let self, !Task.isCancelled else { return }
+                self.request = nil
+                if self.queue.isCurrent(clip) { self.prepared = (clip, audio) }
+                if self.constrained { self.releaseModel() }
+                else { self.modelState = .ready }
+                self.advance()
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                self.request = nil
+                if self.queue.isCurrent(clip) { self.hold(error as? VoiceFailure ?? .unavailable) }
+                else {
+                    self.releaseModel()
+                    self.advance()
+                }
+            }
+        }
+    }
+
+    private func begin(_ clip: SpeechQueue.Clip) -> UUID {
+        let id = UUID()
+        job = id
+        queue.take(clip)
+        activeKeys = clip.keys
+        return id
+    }
+
+    private func play(_ clip: SpeechQueue.Clip, audio: Data) {
+        let id = begin(clip)
+        let started = output.wav(audio, speed: speed) { [weak self] ok in
+            self?.finish(id, interrupted: !ok)
+        }
+        guard job == id else { return }
+        if started {
+            changed?(.serena)
+            advance()
+        } else {
+            // Only a rejected start is safe to retry. Preserve the exact WAV.
+            job = nil
+            activeKeys.removeAll()
+            queue.restore(clip)
+            prepared = (clip, audio)
+            hold(.playback)
+        }
+    }
+
+    private func finish(_ id: UUID, interrupted: Bool = false) {
         guard job == id else { return }
         job = nil
-        request = nil
-        if let failure {
-            queue.insert(Job(passage: part, canUseSerena: false), at: 0)
-            disableSerena(failure)
-        }
+        activeKeys.removeAll()
+        if interrupted { interruptedPlayback?() }
         advance()
     }
 }

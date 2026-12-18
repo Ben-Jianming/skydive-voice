@@ -1,4 +1,4 @@
-"""Skydive Voice's private, offline, single-client Mandarin worker (no server)."""
+"""Skydive Voice's private, offline, single-speaker worker (no server)."""
 from array import array
 import errno
 import hashlib
@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import struct
 import sys
+import unicodedata
 import wave
 
 HERE = Path(__file__).resolve().parent
@@ -19,7 +20,11 @@ LIMIT = 45 * RATE
 CACHE_BYTES = 256 * 1024 * 1024
 WARMUP_TOKENS = 12
 WARMUP_TEXT = "今天的天气真不错。等忙完了，我们一起去河边散散步，好吗？"
-STYLE = "像和朋友聊天一样，用温柔自然的普通话朗读，停顿轻松，语气随句意变化。"
+STYLE = "像平时聊天一样，用温柔自然的声音朗读，中文和英文连贯地说，保持相同的音色和语速。"
+LETTER = re.compile(
+    r"[A-Za-z\u00c0-\u024f\u1e00-\u1eff\uff21-\uff3a\uff41-\uff5a"
+    r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]"
+)
 
 
 def require_isolation():
@@ -119,19 +124,25 @@ def load_voice(directory):
     # A Path to a checked local snapshot. No remote model ID or auto-download path.
     model = load_model(directory, lazy=False, strict=True)
     if (model.tokenizer is None or model.speech_tokenizer is None or model.sample_rate != RATE
-            or "serena" not in {name.lower() for name in model.get_supported_speakers()}):
+            or "serena" not in {name.lower() for name in model.get_supported_speakers()}
+            or not {"auto", "chinese", "english"} <= {s.lower() for s in model.get_supported_languages()}):
         raise RuntimeError()
     return model
 
 
+def speakable(c):
+    return c.isnumeric() or (c.isalpha() and LETTER.fullmatch(c) is not None)
+
+
 def decode_pcm(model, text, *, warmup=False):
+    # Use a single fixed identity and style for the whole utterance. Auto
+    # controls the language tokens only. Screen text cannot set parameters.
     if (not text.strip() or len(text) > 96 or "<|" in text or "|>" in text
-            or any(ord(c) < 32 and c not in "\n\r\t" for c in text)
-            or re.search(r"[a-zA-ZＡ-Ｚａ-ｚ]", text) or not re.search(
-                r"[\u3007\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]", text)):
+            or any(unicodedata.category(c) in {"Cc", "Cf"} and c not in "\n\r\t" for c in text)
+            or not any(map(speakable, text))):
         raise ValueError()
     results = model.generate_custom_voice(
-        text=text, speaker="Serena", language="Chinese", instruct=STYLE,
+        text=text, speaker="Serena", language="auto", instruct=STYLE,
         stream=True, streaming_interval=1.0, verbose=False,
         max_tokens=WARMUP_TOKENS if warmup else 512,
     )

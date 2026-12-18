@@ -161,6 +161,6 @@ struct Bubble: Equatable {
         try VNImageRequestHandler(cgImage: prepared).perform([request])
         return (request.results ?? []).compactMap { observation in
             observation.topCandidates(1).first?.string
-        }.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }

@@ -16,7 +16,7 @@ enum VoiceFailure: Error, Equatable {
         case .timeout: return "本机合成超时"
         case .protocolError: return "本机合成响应异常"
         case .audio, .playback: return "音频无效或无法播放"
-        case .input: return "不适用本机中文语音"
+        case .input: return "Serena 无法朗读这段文字"
         }
     }
 }
@@ -59,7 +59,7 @@ struct WorkerConfig: Sendable {
         }
         let build = app.deletingLastPathComponent()
         let root = build.deletingLastPathComponent().deletingLastPathComponent()
-        guard id == "local.skydive-voice.preview.v02", app.isFileURL,
+        guard id == "local.skydive-voice.preview.v024", app.isFileURL,
               build.lastPathComponent.hasPrefix("Voice."),
               build.deletingLastPathComponent().lastPathComponent == "builds",
               root.lastPathComponent == ".runtime" else { throw VoiceFailure.packages }
@@ -102,7 +102,7 @@ struct WorkerConfig: Sendable {
 }
 
 @MainActor
-final class QwenVoice: MandarinEngine {
+final class QwenVoice: SerenaEngine {
     private let makeConfig: () throws -> WorkerConfig
     private let checkAccess: @MainActor (WorkerConfig) async throws -> Void
     private let startup: Duration
@@ -140,13 +140,27 @@ final class QwenVoice: MandarinEngine {
         catch { return error as? VoiceFailure ?? .unavailable }
     }
 
-    static func accepts(_ text: String) -> Bool {
-        guard !text.isEmpty, text.unicodeScalars.count <= 96,
-              !text.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0)
-                  && $0 != "\n" && $0 != "\r" && $0 != "\t" }),
-              !text.contains("<|"), !text.contains("|>") else { return false }
-        let parts = Passage.split(text)
-        return parts.count == 1 && parts.first?.language == .mandarin
+    // Matches the worker's per-request Unicode code point limit.
+    nonisolated private static let scalarLimit = 96
+
+    nonisolated private static func safeContent(_ text: String) -> Bool {
+        !text.isEmpty && !text.contains("<|") && !text.contains("|>") &&
+            !text.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0)
+                && $0 != "\n" && $0 != "\r" && $0 != "\t" }
+    }
+
+    nonisolated static func accepts(_ text: String) -> Bool {
+        guard text.unicodeScalars.count <= scalarLimit, safeContent(text) else { return false }
+        return text.contains { Language.forLetter($0) != nil || $0.isNumber }
+    }
+
+    // Check for unsafe markers before choosing cuts. A cut between '<' and '|'
+    // must never make a previously rejected passage eligible. Check every
+    // piece before queueing any part, including unusual graphemes and digits.
+    nonisolated static func segments(_ text: String) -> [String] {
+        guard safeContent(text) else { return [] }
+        let pieces = text.voiceChunks(limit: scalarLimit)
+        return pieces.allSatisfy(accepts) ? pieces : []
     }
 
     func preload() async throws {

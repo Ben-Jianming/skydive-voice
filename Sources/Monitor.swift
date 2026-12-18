@@ -3,9 +3,9 @@ import ScreenCaptureKit
 
 // Coalesce changing frames separately from Vision work. While recognition is
 // busy, retain only the latest pending snapshot, never a queue of screenshots.
-// Only submit/stop cross queues. The serial work queue owns the OCR cache,
-// warm-up flag and tracker. The serial queue owns all scheduling state.
-// Both callbacks are immutable and must themselves be safe to send.
+// Only submit/stop cross queues. The serial work queue owns the OCR cache
+// and warm-up flag. Reply tracking is shared across feeds on the main actor.
+// Callbacks are immutable and must themselves be safe to send.
 final class FrameReader: @unchecked Sendable {
     private let queue = DispatchQueue(label: "reader.frames.pending", qos: .userInitiated)
     private let work = DispatchQueue(label: "reader.ocr", qos: .userInitiated)
@@ -17,14 +17,15 @@ final class FrameReader: @unchecked Sendable {
     private var lastFrame: [Bubble]?
     private var cache: [(Bubble, String)] = []
     private var pending: DispatchWorkItem?
-    private var tracker: ReplyTracker
-    private let report: @Sendable ([String], Int) -> Void
+    private let changing: @Sendable () -> Void
+    private let report: @Sendable ([LabelText], Bool) -> Void
     private let failed: @Sendable () -> Void
     private var stopped = false
 
-    init(readInitial: Bool, report: @escaping @Sendable ([String], Int) -> Void,
+    init(changing: @escaping @Sendable () -> Void,
+         report: @escaping @Sendable ([LabelText], Bool) -> Void,
          failed: @escaping @Sendable () -> Void) {
-        tracker = ReplyTracker(readInitial: readInitial)
+        self.changing = changing
         self.report = report
         self.failed = failed
     }
@@ -33,6 +34,7 @@ final class FrameReader: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self, !self.stopped, self.lastFrame != bubbles else { return }
             self.lastFrame = bubbles
+            self.changing()
             self.pending?.cancel()
             if self.first {
                 // Establish the baseline immediately, before an incoming reply
@@ -47,7 +49,7 @@ final class FrameReader: @unchecked Sendable {
             self.waiting = false
             let item = DispatchWorkItem { [weak self] in self?.schedule() }
             self.pending = item
-            let delay = max(0, min(0.42, start + 1.4 - now))
+            let delay = max(0, min(0.28, start + 0.7 - now))
             self.queue.asyncAfter(deadline: .now() + delay, execute: item)
         }
     }
@@ -88,8 +90,10 @@ final class FrameReader: @unchecked Sendable {
             let labels = results.map { LabelText(text: $0.1, x: $0.0.x, y: $0.0.y) }.filter {
                 !$0.key.isEmpty
             }
-            let replies = tracker.update(labels, at: ProcessInfo.processInfo.systemUptime)
-            report(replies, labels.count)
+            queue.async { [weak self] in
+                guard let self, !self.stopped else { return }
+                self.report(labels, self.lastFrame != bubbles)
+            }
         } catch {
             failed()
         }

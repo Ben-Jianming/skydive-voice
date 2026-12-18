@@ -25,11 +25,12 @@ class Samples:
 class FakeModel:
     def __init__(self):
         self.calls = []
+        self.voices = []
         self.warmups = 0
 
     def generate_custom_voice(self, *, text, speaker, language, instruct, stream, streaming_interval,
                               verbose, max_tokens):
-        assert speaker == "Serena" and language == "Chinese" and "自然" in instruct
+        assert speaker == "Serena" and language == "auto" and instruct == worker.STYLE
         assert stream and streaming_interval == 1.0 and not verbose
         if max_tokens == 12:
             assert text == worker.WARMUP_TEXT
@@ -38,6 +39,7 @@ class FakeModel:
             return
         assert max_tokens == 512
         self.calls.append(text)
+        self.voices.append((speaker, language, instruct))
         yield SimpleNamespace(sample_rate=24000, audio=Samples(2400 * len(self.calls) - 400))
         yield SimpleNamespace(sample_rate=24000, audio=Samples(400, 0.5))
 
