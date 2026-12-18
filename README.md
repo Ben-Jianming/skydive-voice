@@ -1,66 +1,103 @@
-# Skydive Voice
+<p align="center">
+  <img src="Assets/AppIcon.png" alt="" width="104" height="104">
+</p>
 
-**[下载 Mac 安装包（DMG）](https://github.com/Ben-Jianming/skydive-voice/releases/download/serena-bilingual/Skydive-Voice-macOS-universal.dmg)** · [下载 ZIP](https://github.com/Ben-Jianming/skydive-voice/releases/download/serena-bilingual/Skydive-Voice-macOS-universal.zip) · [更新说明与校验值](https://github.com/Ben-Jianming/skydive-voice/releases/tag/serena-bilingual) · [配置 Serena](Docs/SERENA.md)
+<h1 align="center">skydive voice</h1>
 
-**让 Mac 自动朗读 Skydive 的新回复。** 开启 Serena 后，她会用同一种声音读完「今天的风很轻，good morning。」气泡出现后无需点选文字。
+<p align="center">
+  Hear new Skydive replies as they appear on your Mac.<br>
+  With Serena, Mandarin and English flow together in one voice.
+</p>
 
-A macOS menu bar app that reads new Skydive reply bubbles aloud in Mandarin and English. Recognition and speech run locally. No API key is required.
+<p align="center">
+  <a href="https://github.com/Ben-Jianming/skydive-voice/releases/download/serena-bilingual/Skydive-Voice-macOS-universal.dmg"><img src="Assets/Download.svg" width="208" height="46" alt="Download for Mac (DMG)"></a>
+</p>
 
-Skydive Voice 是独立开发的非官方工具。默认使用 macOS 系统语音。配置本机模型并开启 Serena 后，应用会静默预热，中文、英文和中英混句都由 Serena 朗读。
+<p align="center">
+  <a href="https://github.com/Ben-Jianming/skydive-voice/releases/download/serena-bilingual/Skydive-Voice-macOS-universal.zip">Download ZIP</a> &nbsp;·&nbsp;
+  <a href="https://github.com/Ben-Jianming/skydive-voice/releases/tag/serena-bilingual">Release notes</a> &nbsp;·&nbsp;
+  <a href="Docs/SERENA.md">Set up Serena</a> &nbsp;·&nbsp;
+  <a href="Docs/Controls.md">Controls in English</a>
+</p>
 
-## 如何避免重复朗读
+<p align="center">
+  <sub>macOS 15 or later &nbsp;·&nbsp; Apple silicon and Intel &nbsp;·&nbsp; Signed with Developer ID and notarized by Apple</sub>
+</p>
 
-1. 先暂停其他 Voice 和 Reader 的读屏。看到「暂停读屏」表示那份应用仍在监听，隐藏窗口也会继续朗读。应用会阻止同一用户同时启用多份支持互斥的读屏程序。如果列出了无法自动检查的旧应用，请确认它们都已暂停，再点「旧版已暂停，继续」。
-2. 在新版打开「Serena · 中英同一声线」，选「仅本次启用」。等到「Serena 已就绪」，点「试听中英」即可听固定例句，无需录屏权限。项目版请留在原构建目录中，以便继续使用本机模型。
-3. 所有捕获窗口共享气泡记录。连续更新先合并，识别较慢时最多等待约 2.8 秒再提交当前片段。气泡在排队或合成期间改稿，应用会尽量用新稿替换尚未播放的整条旧稿。如果已经开始播放，应用只补读新增内容或改写后的末尾。手动试听可以重复。
+## How it works
 
-文字识别拿不到稳定的消息编号。应用根据完整行、句子和最近的排版推断改写，保留可确认的相同开头。若气泡消失后约 8 秒内相同文字又出现，可能被当作同一条回复。相同开头的不同消息、识别错误或大幅改写仍可能造成漏读或重读。短期记录只放在内存里，暂停读屏时清空。进程互斥使用空的本机临时文件，不写入语音、文字或截图。
+**skydive voice** lives in the menu bar. When a new white reply bubble appears in Skydive, the app reads it aloud. You can leave the window hidden and keep working.
 
-## 快速开始
+- **Hands-free reading.** New replies play automatically. There's no text to select or copy.
+- **One voice across languages.** The optional Serena voice can switch languages in the middle of a sentence without changing speakers.
+- **Fewer repeats.** The app groups updates as a reply grows, checks for copies across windows and skips familiar opening lines when the ending changes.
+- **On-device processing.** Your Mac recognizes the text and generates speech locally. No API key is required.
 
-需要 macOS 15 或更高版本和可用的中文、英文系统语音。DMG 和 ZIP 内含同一份通用应用，支持 Apple 芯片和 Intel。发布包内的应用已使用 Developer ID 签名并通过 Apple 公证。使用系统语音无需开发工具、Python 或额外模型。
+## Get started
 
-打开 DMG，把 **Skydive Voice** 拖到 **Applications（应用程序）**，弹出磁盘映像。选择 ZIP 时，解压后把应用拖到同一位置即可。两种方式任选其一。首次使用前请先暂停其他副本的读屏。
+1. **Install the app.** Open the [DMG](https://github.com/Ben-Jianming/skydive-voice/releases/download/serena-bilingual/Skydive-Voice-macOS-universal.dmg), drag **Skydive Voice** to **Applications** and eject the disk image. The [ZIP](https://github.com/Ben-Jianming/skydive-voice/releases/download/serena-bilingual/Skydive-Voice-macOS-universal.zip) contains the same app. Choose one download and pause reading in any other copy.
+2. **Try the voice.** Open the app and select **Preview Mandarin**. This plays a sample with a built-in voice. You can try it before granting screen recording access.
+3. **Allow screen recording.** Open Skydive, then select **Start reading** in the reader. If prompted, allow the app in **System Settings → Privacy & Security → Screen & System Audio Recording**. Reopen it if macOS asks and select **Check permission** or **Start reading**.
+4. **Listen for a new reply.** Once the reader says **Waiting for new replies**, ask Skydive a question. Bubbles already on screen when reading starts are normally skipped.
 
-> **下载校验**　请核对[发布页](https://github.com/Ben-Jianming/skydive-voice/releases/tag/serena-bilingual)列出的 SHA-256 和签名信息。若 macOS 提示文件损坏、无法验证开发者或含有恶意软件，请停止安装并参考 [Apple 安全打开 App 指南](https://support.apple.com/zh-cn/102445)。
+> [!TIP]
+> The app's controls are in Chinese. The [English control guide](Docs/Controls.md) pairs each label with its meaning and explains how to pause reading, check permissions and change voices.
 
-1. 在“应用程序”中打开 **Skydive Voice**。启动时读屏处于暂停状态。点 **试听中文** 可以先检查声音，无需录屏权限。
-2. 打开 Skydive。回到 Skydive Voice，点 **开始读屏**。如果系统要求授权，在 **系统设置 → 隐私与安全性 → 屏幕与系统音频录制** 中允许当前构建录屏。按系统提示重新打开应用，再检查权限或开始读屏。
-3. 等界面显示 **正在等待新回复** 后，在 Skydive 中生成一条新回复。开始读屏前就存在的气泡通常不会重读。
-4. **停止朗读** 清空当前队列。**暂停读屏** 同时停止捕获。隐藏主窗口后，可以从菜单栏继续操作。
+## Choose a voice
 
-安装版和源码预览版使用不同的应用标识。macOS 可能要求分别授予录屏权限。已有 Serena 环境的用户可以[复用本机模型](Docs/SERENA.md)。
-
-## 选择声音
-
-| 回复内容 | 默认 | 开启 Serena 后 |
+| | Built-in voices | Serena |
 | --- | --- | --- |
-| 纯中文短句 | macOS 普通话 | 本机 Qwen3-TTS · Serena |
-| 英文或单独数字 | macOS 英语 | Serena |
-| 中英混合 | macOS 按语言分段 | 整句原文交给 Serena，自动识别语言 |
-| 超过 96 个 Unicode 标量 | macOS 按语言分段 | 优先按标点分段，每段都用 Serena |
-| 含不支持的特殊控制标记 | 系统语音 | 跳过该条并提示 |
+| Mandarin and English | macOS switches voices by language | The same speaker reads both languages |
+| Mac | Apple silicon or Intel, macOS 15+ | Apple silicon, macOS 26+ |
+| Setup | Use the Mandarin and English voices on your Mac | Install CPython 3.11, the pinned packages and the local model |
+| First use | Ready when the app opens | Enable for the session and wait for silent warm-up |
 
-[配置本机 Serena](Docs/SERENA.md) 需要 Apple Silicon、macOS 26 或更高版本、CPython 3.11 和单独下载的模型。匹配清单的本机环境可直接复用。开关只对当前运行的应用生效。
+Built-in voices are the default. For a consistent voice in a bilingual conversation, [set up Serena](Docs/SERENA.md). The model and Python packages are separate downloads. After setup, speech synthesis works offline.
 
-内存紧张时，等待压力缓解后继续使用 Serena。若预热、合成或启动播放失败，可点 **重试 Serena**，或主动选择 **改用系统语音** 朗读尚未播放的内容。播放器启动后若发生中断，应用会提示并跳过当前音频，避免重播。正常切换 Serena 开关会清空队列。
+## Privacy
 
-预热只使用固定例句，不会发声。此时收到的回复排队等候。应用分块解码音频，每段校验通过后再播放。空闲 90 秒或持续内存紧张时释放模型。看到 **模型已释放** 时，下次朗读会按需加载，等待时间会变长。
+The app uses [ScreenCaptureKit](Sources/Overlay.swift) to capture matching Skydive overlay windows with audio capture disabled. If it can't find one, it waits or stops. It never switches to capturing the entire display.
 
-有关历史测量和本地测试方法，详见[内存、回退与复测方法](Docs/SERENA.md)。
+[Apple Vision](Sources/Labels.swift) recognizes text on the Mac. Recent replies stay in memory to help [avoid repeats](Sources/Reading.swift). Pausing reading clears that history. The app saves no screenshots, transcripts or recordings. The optional [Serena worker](Qwen/worker.py) exchanges text and audio through local pipes, with [network access blocked](Qwen/offline.sb).
 
-## 识别与隐私
+This is an independent, unofficial companion to Skydive. It does not modify Skydive or control how Skydive handles your input. Anyone nearby may hear spoken replies.
 
-- [ScreenCaptureKit](Sources/Overlay.swift) 按所属应用、窗口层级和尺寸筛选悬浮窗。匹配失败时等待或停止，不会切换到全屏捕获。音频捕获关闭。
-- [Vision](Sources/Labels.swift) 在本机识别浅色圆角气泡，[回复跟踪器](Sources/Reading.swift) 过滤重复内容。应用不写入截图、识别历史或朗读录音。
-- 可选的 [Serena 合成进程](Qwen/worker.py) 通过匿名管道收发文字和音频。[进程隔离规则](Qwen/offline.sb) 禁止网络访问。合成时无需远程语音服务。
-- Skydive Voice 不修改 Skydive。Skydive 自身如何处理用户输入由其独立决定。请避免在他人能听见的环境中自动朗读敏感回复。
+## Troubleshooting
 
-Skydive 的窗口层级、配色或气泡样式变化可能导致漏读。OCR 也可能读错标点、数字或生僻字。如果界面始终显示等待，请确认 Skydive 已打开，新版应用已单独获得录屏权限，且出现的是新气泡。避免同时启用多个朗读工具。
+<details>
+<summary><strong>I see a reply but hear nothing.</strong></summary>
 
-## 从源码构建与测试
+Try the preview first. Check that Skydive is open and the copy you're using has screen recording access. macOS may list an installed app and a local build separately. Wait for a new white reply bubble. Changes to Skydive's window layout, colors or bubble style can affect recognition.
 
-需要带 macOS SDK 的 Swift 6 开发工具。以下命令获取当前代码并生成独立的项目版应用。
+</details>
+
+<details>
+<summary><strong>A reply repeats or a line is missing.</strong></summary>
+
+Pause reading in every other copy, including older readers. Hiding a window keeps the reader active. The app blocks simultaneous reading in compatible copies and may ask you to check older ones manually.
+
+Screen text has no stable message ID. The app groups streaming updates for up to about 2.8 seconds and tries to replace queued drafts before they play. If speech has started, it tries to read only the new ending. Identical text that reappears within about eight seconds may be grouped with the original. Recognition errors, major edits or separate replies with the same opening can still cause missed or repeated words.
+
+</details>
+
+<details>
+<summary><strong>Serena paused or takes longer to start.</strong></summary>
+
+After 90 seconds of inactivity or under memory pressure, the app releases the model. The next reply may need to wait for it to load. If synthesis fails, retry Serena or choose system voices for pending text. Audio that has already started won't restart automatically. See [warm-up and recovery](Docs/SERENA.md#memory-and-recovery).
+
+</details>
+
+<details>
+<summary><strong>How do I verify the download?</strong></summary>
+
+Compare your file's SHA-256 with the [release checksums](https://github.com/Ben-Jianming/skydive-voice/releases/tag/serena-bilingual). If macOS reports damage, an unverified developer or malware, stop and follow [Apple's guidance on opening apps safely](https://support.apple.com/en-us/102445).
+
+</details>
+
+## Build and test
+
+<details>
+<summary><strong>Build from source with Swift 6 and the macOS SDK</strong></summary>
 
 ```bash
 git clone https://github.com/Ben-Jianming/skydive-voice.git
@@ -68,19 +105,26 @@ cd skydive-voice
 /bin/bash build.sh
 ```
 
-脚本会在 `.runtime/builds/` 下创建独立目录，打印应用的完整路径。它不会启动应用、覆盖已有应用或下载依赖。项目版的 Serena 使用该项目的 `.runtime/`。安装包对应的构建提交见[发布页](https://github.com/Ben-Jianming/skydive-voice/releases/tag/serena-bilingual)。
+The script prints a new app path under `.runtime/builds/`. It leaves existing apps in place and doesn't download dependencies or launch the build. Keep the app in that directory to use the project's Serena environment.
 
-使用下列命令运行测试、制作通用 DMG，并验证镜像和复制后的应用。打包脚本使用临时签名，输出在 `dist/` 下的新目录中。
+The default tests use Swift, the Python 3 standard library and fixtures. They cover reply tracking, multiple readers, warm-up, queueing, memory pressure, cancellation, audio validation and error recovery.
 
 ```bash
 /bin/bash test.sh
+```
+
+- `/bin/bash test.sh --ocr` also runs Vision on generated bubbles, including a rewritten final line.
+- `/bin/bash test.sh --serena` also synthesizes [six fixed samples](Docs/SERENA.md#measurements) with a configured local model and checks that no system voice was called.
+
+These tests run without screen capture, speaker playback or model downloads.
+
+To build and verify a universal disk image, run the following from the repository root. Local builds use ad hoc signing. The [published app](https://github.com/Ben-Jianming/skydive-voice/releases/tag/serena-bilingual) carries a Developer ID signature and Apple notarization.
+
+```bash
 image=$(/bin/bash build.sh --dmg)
 python3 -ISB Tests/check_dmg.py "$image"
 ```
 
-默认测试使用 Swift 6、Python 3 标准库和模拟数据，覆盖进程互斥、跨窗口去重、流式更新、预热排队、文件访问、内存压力、空闲释放、音频格式、取消与回退。无需录屏权限、模型或真实音频设备。
+</details>
 
-- 运行 **/bin/bash test.sh --ocr** 可额外用本机 Vision 识别程序生成的中文和中英混合气泡图，验证文字顺序、移位、重现和三行气泡的末行改写。不同系统的文字识别结果可能不同。
-- 运行 **/bin/bash test.sh --serena** 可额外用已配置的离线 Serena 合成六条固定回复。测试核对原文、模型调用次数、音频数量，并确认系统语音调用为零。两项测试都不读屏、不播放声音，也不下载模型。
-
-仓库提供源代码、测试、构建脚本和依赖清单。模型权重、第三方软件包与 Skydive 应用均需另行获取。本项目尚未指定开源许可证。
+The repository contains the reader's source, tests, build scripts and dependency manifests. Skydive, model weights and third-party packages are distributed separately. This project has no declared open-source license.

@@ -1,53 +1,48 @@
-# 用 Serena 的同一声线朗读中英文
+# Set up Serena
 
-[返回快速开始](../README.md) · [锁定的 Python 包](../Qwen/requirements.lock) · [模型清单](../Qwen/model.json) · [文件校验值](../Qwen/model.sha256)
+[Back to skydive voice](../README.md) · [Controls in English](Controls.md) · [Measurements](#measurements)
 
-默认系统声音无需执行下列步骤。Serena 使用 [Qwen3-TTS CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice) 的 [MLX 6-bit 模型快照](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit/tree/1c6c0ff58c43afa8df571facde2efa077efd85e2) 和 [MLX-Audio 0.6.12](https://pypi.org/project/mlx-audio/0.6.12/)。模型与各依赖适用各自上游的使用条款和许可。
+Serena reads Mandarin, English and mixed sentences in the same voice. The app's built-in macOS voices work without this setup. You only need the steps below if you want Serena.
 
-## 准备环境
+## Before you start
 
-在 Apple Silicon Mac 上使用 macOS 26 或更高版本、原生 arm64 CPython 3.11 以及系统自带的 `/usr/bin/sandbox-exec`。已验证的配置使用 16 GiB 统一内存。请为模型、依赖及临时文件预留至少 6 GB 磁盘空间。
+| Requirement | What to check |
+| --- | --- |
+| Mac | Apple silicon, macOS 26 or later, with the system tool `/usr/bin/sandbox-exec` |
+| Python | Native arm64 CPython 3.11, available as `python3.11` in Terminal |
+| Storage | At least 6 GB free for the packages, model and temporary files |
+| Memory | Tested on a Mac with 16 GiB of unified memory. See [memory and recovery](#memory-and-recovery). |
+| Network | Setup downloads packages from PyPI and a model from Hugging Face. Speech runs offline. |
 
-### 已有可用的本机环境
+This setup uses [MLX-Audio](https://pypi.org/project/mlx-audio/0.6.12/) with the [6-bit MLX conversion](https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-6bit/tree/1c6c0ff58c43afa8df571facde2efa077efd85e2) of [Qwen3-TTS CustomVoice](https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice). Check the upstream terms and licenses for each component.
 
-继续使用源码项目版时，保留原有的 `.runtime/` 并直接进入第 3 步。若改用 DMG 安装版，可以在已配置 Serena 的**可信仓库根目录**运行以下命令，通过符号链接复用环境。该链接指向含 Python 程序的目录，请只使用本人安装并核验过的环境。如果目标路径已经存在，命令会停止。
+**Already have Serena working in a local build?** [Reuse that environment](#reuse-an-existing-environment) to avoid a second download.
 
-```bash
-(
-  set -eu
-  home="$HOME/Library/Application Support/Skydive Voice"
-  test -x "$PWD/.runtime/venv/bin/python3.11"
-  test -f "$PWD/.runtime/model/model.safetensors"
-  test ! -e "$home/runtime"
-  test ! -L "$home/runtime"
-  mkdir -p "$home"
-  ln -s "$PWD/.runtime" "$home/runtime"
-)
-```
+## Install the local voice
 
-请保留原项目与模型目录。安装版下次启用 Serena 时会使用该链接，可直接进入第 3 步。
+Review the [package lock](../Qwen/requirements.lock), [model manifest](../Qwen/model.json) and [file checksums](../Qwen/model.sha256) before downloading. If a command fails or a hash differs, stop and check the source. You can still use the built-in voices.
 
-### 首次配置
+### 1. Choose your app
 
-选择与应用匹配的一组路径，在同一终端窗口继续第 1、2 步。下载依赖和权重需要联网。先审阅清单，遇到版本或摘要不匹配时停止并核对来源，保留系统朗读。
+Run **one** of the two blocks below. Keep the same Terminal window open for the remaining steps.
 
-**DMG 安装版**已把应用拖入“应用程序”时，无需额外获取源码。
+**Downloaded app** — Move the app from the DMG or ZIP into Applications first. The app includes the manifests, so you can skip cloning the repository.
 
 ```bash
 runtime="$HOME/Library/Application Support/Skydive Voice/runtime"
 qwen="/Applications/Skydive Voice.app/Contents/Resources/Qwen"
 ```
 
-**源码项目版**先构建应用，在仓库根目录中设置路径。
+**Built from source** — Run this from the repository root after [building the app](../README.md#build-and-test). Keep the app in its original build directory.
 
 ```bash
 runtime="$PWD/.runtime"
 qwen="$PWD/Qwen"
 ```
 
-### 1. 创建独立 Python 环境
+### 2. Create a Python environment
 
-安装清单包含 43 个 wheel，总计约 108 MB。请使用全新环境。
+The lock file lists 43 wheels totaling about 108 MB. This block creates an isolated environment and stops if one already exists.
 
 ```bash
 (
@@ -65,9 +60,9 @@ qwen="$PWD/Qwen"
 )
 ```
 
-### 2. 下载并校验固定模型
+### 3. Download and verify the model
 
-共 12 个文件，约 2.70 GB。保留 `speech_tokenizer/` 子目录。两份权重使用上游 SHA-256，其余文件的校验值来自同一固定提交。以下命令在目标目录已经存在时停止。
+The pinned snapshot contains 12 files totaling about 2.70 GB. The two weight files use upstream SHA-256 values. The remaining hashes come from the same snapshot. The block stops if the model directory already exists.
 
 ```bash
 (
@@ -89,77 +84,97 @@ qwen="$PWD/Qwen"
 )
 ```
 
-应用只在对应的运行目录里查找 `venv/bin/python3.11` 和 `model/`。源码版应用应保留在构建目录中，安装版使用当前用户的应用程序支持目录。模型目录中不要添加其他文件、下载缓存或符号链接。
+Check that all 12 files pass verification. Keep the `speech_tokenizer/` subdirectory intact. The app expects `venv/bin/python3.11` and `model/` under the chosen runtime directory. Keep extra files, caches and symbolic links out of the model directory.
 
-### 3. 先试听，再开始读屏
+### 4. Try Serena
 
-打开应用，保持读屏暂停。默认的 **试听中文** 使用系统普通话。打开 **Serena · 中英同一声线**，确认 **仅本次启用**。模型自动加载并静默预热。等绿色的 **Serena 已就绪** 出现后，点 **试听中英** 听「今天的风很轻，good morning。」试听不需要录屏权限。
+1. Open the app with automatic reading paused. **Preview Mandarin** plays a built-in voice.
+2. Turn on **Serena** and choose **Enable for this session**. The model loads and warms up silently.
+3. Wait for the green **Serena is ready** indicator. Select **Preview Mandarin and English** to hear a fixed bilingual sample. Previews need no screen recording access.
+4. For a live check, select **Start reading**. Once the app says **Waiting for new replies**, have Skydive show one new bilingual bubble. Look for **Reading with Serena** and listen through the language change. Leave the preview button alone during this check.
 
-如果项目在“文稿”中，macOS 可能会询问是否允许读取该文件夹。应用在后台检查本机模型文件是否能打开，之后才开始计算合成进程 45 秒的启动时限。取消授权仍可使用系统语音。等待期间可点 **停止预热** 取消任务。
+The [English control guide](Controls.md) maps these names to the Chinese labels in the app. If the project lives in Documents, macOS may ask for permission to read that folder. The app checks access to local files before starting the worker's 45-second startup timer. You can cancel warm-up or use built-in voices if you decline access.
 
-## 中英文如何保持同一声线
+## Reuse an existing environment
 
-开启 Serena 时，应用把短句的完整原文送入一次 `generate_custom_voice` 调用。说话人固定为 `Serena`，语言设置为 `auto`，中文、英文和中英混合内容使用同一条语气指令。语言切换发生在同一次合成中。系统英语不会参与。关闭 Serena 后，macOS 仍可按语言分别朗读。
+If you already run Serena from a source build, keep its `.runtime/` directory and [try Serena](#4-try-serena) directly.
 
-每次模型请求最多接收 96 个 Unicode 标量。回复超过上限时优先按完整句子、逗号或空格拆分，保留完整字符。长回复的每一段都由 Serena 合成，播放时可提前准备下一段。若系统识别出同一批的几行中英文，能放进一次请求时会合在一起。迟到的新文字仍可能另起一段。特殊控制标记、超长单个字符等不适合送入模型的内容会跳过并提示。
+To use that environment with the downloaded app, run this optional block from the root of the **trusted repository you used to set up Serena**. It links the installed app to executable Python code in that directory. Only link an environment you installed and verified yourself. The block stops if the destination exists.
 
-模型能保持同一个说话人，个别英语单词的口音、停顿和语调仍会随上下文和每次生成而变化。录屏文字不会成为语音风格指令。
+```bash
+(
+  set -eu
+  home="$HOME/Library/Application Support/Skydive Voice"
+  test -x "$PWD/.runtime/venv/bin/python3.11"
+  test -f "$PWD/.runtime/model/model.safetensors"
+  test ! -e "$home/runtime"
+  test ! -L "$home/runtime"
+  mkdir -p "$home"
+  ln -s "$PWD/.runtime" "$home/runtime"
+)
+```
 
-## 预热、内存与回退
+Keep the project and its model directory in place. The next time you enable Serena, the installed app will follow the link. Continue with [Try Serena](#4-try-serena).
 
-- 只在用户开启 Serena 或启用后恢复读屏时预热。进程验证模型与依赖，使用固定例句生成最多 12 个音频 token，丢弃样本后才报告就绪。等候中的中英文回复按顺序进入同一进程，不会额外启动第二份模型。
-- MLX 空闲缓冲区缓存上限为 256 MiB。模型权重及运算所需的内存另计。解码按约一秒音频分块进行，最后一块可以更短。整句通过校验后才交给播放器。
-- 关闭 Serena、停止预热、停止朗读、暂停读屏或退出会取消相关任务。预热或合成完成后空闲 90 秒会释放模型。下次直接合成实际句子，省去额外的预热片段。
-- 收到系统内存压力通知时，应用会释放空闲模型。就绪期间还会每 5 秒复查可用的系统压力指标，连续两次警告时提前释放。正在合成的句子可继续完成。后续请求会等到压力缓解，再按需加载同一声线。
+## How bilingual speech works
 
-应用在收到完整且通过校验的 WAV 后开始播放。如果隔离规则不可用、文件校验失败、合成超时或音频无效，请检查界面提示。无需为语音模型开放网络权限。系统语音可独立使用。
+For a short reply, the [worker](../Qwen/worker.py) calls `generate_custom_voice` once with the original text, speaker `Serena` and language `auto`. It uses the same style instruction for both languages. Recognized text never becomes a style instruction. Individual words, pauses and accents can vary between generations.
 
-如果预热、合成或播放器启动失败，界面会显示 **Serena 已暂停**。尚未开始的文字保留在内存队列中。点 **重试 Serena** 继续用同一声音，或点 **改用系统语音** 主动关闭 Serena，让 macOS 朗读尚未播放的内容。直接切换开关、停止朗读或暂停读屏会清空队列。若播放已开始后中断，应用会跳过这段音频，避免重读已听到的部分。
+Each request accepts up to 96 Unicode scalars. The app combines lines that arrive together when they fit. It splits longer replies at sentence boundaries, punctuation or spaces where possible, keeping whole characters intact. Serena reads every part, and the next part can be prepared during playback. Text that arrives later may form a separate segment. The app skips unsupported control tokens and oversized individual characters with a warning.
 
-气泡末行改写时，应用会核对最近的排版和没变的完整行或句子。如果旧稿仍整条在队列里，就替换旧稿并复用可用的音频。若旧稿已开始播放，只补读变化的末尾。没有稳定的消息编号时，文字识别出错、相同开头的独立消息或大幅改写仍可能导致误判。
+The reader checks recent layouts, complete lines and sentences when a bubble changes. It tries to replace an unplayed draft in the queue and reuse matching audio. Once playback has started, it tries to speak only the changed ending. Text recognition can still confuse separate replies that share an opening.
 
-### 固定例句的静默测试
+## Memory and recovery
 
-运行 **/bin/bash test.sh --serena** 可以复测。每条固定例句经过模拟气泡更新、重复帧、语音队列和 WAV 解码。测试逐条核对送入模型的完整原文、合成次数、系统语音调用次数和音频数量，不捕获屏幕或输出到扬声器。
+- **Warm-up.** Enabling Serena or resuming reading with Serena enabled starts a single local worker. It verifies the runtime, generates up to 12 audio tokens from a fixed sample and discards them. Incoming replies wait in order.
+- **Playback.** The worker decodes audio in chunks of about one second. Playback starts after the app validates the complete WAV for a segment. MLX caches up to 256 MiB of unused buffers. Model weights and active calculations use additional memory.
+- **Idle time.** After 90 seconds without work, the app releases the model. The next request loads the model and synthesizes the reply directly, skipping the warm-up sample.
+- **Memory pressure.** The app releases an idle model on a system warning. While ready, it also checks available pressure indicators every five seconds and releases after two consecutive warnings. A synthesis in progress can finish. New requests wait until pressure eases.
+- **Before playback.** If warm-up, synthesis or player startup fails, pending text stays in memory. Select **Retry Serena** or **Use system voices** to continue with pending text. If local isolation or file verification fails, check the app's warning. The worker needs no network access.
+- **After playback starts.** The app skips an interrupted segment to avoid replaying what you already heard. Toggling Serena directly, stopping speech, pausing reading or quitting clears the queue.
 
-本机一次优化构建的静默测试启用了与应用相同的内存监测。预热约 7.91 秒，测试进程与模型的合计物理内存占用峰值约 3.63 GiB。以下每条使用一次 Serena 请求，得到一段 WAV，系统语音调用为零。等待时间从提交给语音队列计到能解码完整 WAV，不包含预热、文字识别、等待气泡稳定和音频设备启动。
+## Measurements
 
-| 固定例句 | 合成等待 | 音频时长 |
-| --- | ---: | ---: |
-| 今天的风很轻，good morning。 | 1.28 秒 | 2.16 秒 |
-| 春天的风很轻。Good morning. 我们一起散步吧。 | 1.98 秒 | 3.68 秒 |
-| Good morning，今天的风很轻。 | 1.37 秒 | 2.48 秒 |
-| Good morning. How are you today? | 1.24 秒 | 2.16 秒 |
-| 今天的天气真不错。等忙完了，我们一起去河边散散步，好吗？ | 2.81 秒 | 5.36 秒 |
-| 今天练习 English speaking 然后一起散步。 | 1.92 秒 | 3.68 秒 |
+Run `/bin/bash test.sh --serena` from the repository with the project environment configured. The [silent test](../Tests/SerenaOnce.swift) passes fixed replies through simulated bubble updates, repeated frames, the speech queue and WAV decoding. It checks the text, number of model requests, output clips and calls to system speech. It never captures your screen or plays audio.
 
-系统负载和模型生成结果会影响数字。静默测试能检查选声与合成路径。要核对听感，请在「正在等待新回复」时让 Skydive 显示一条新的中英混合气泡，观察是否显示「正在朗读 · Serena」，并听完整句，留意是否换声或重播。测试期间不要点试听。
+In one optimized run on a 16 GiB Mac, warm-up took **7.91 seconds**. The test process and worker together peaked at **3.63 GiB**. Each fixture produced one Serena request, one WAV and zero system voice calls.
 
-### 按需加载和提前预热的对照测量
+| Test fixture | Language order | Time to decoded WAV | Audio duration |
+| --- | --- | ---: | ---: |
+| `morning` | Mandarin → English | 1.28 s | 2.16 s |
+| `dialogue` | Mandarin → English → Mandarin | 1.98 s | 3.68 s |
+| `reverse` | English → Mandarin | 1.37 s | 2.48 s |
+| `english` | English | 1.24 s | 2.16 s |
+| `mandarin` | Mandarin | 2.81 s | 5.36 s |
+| `inline` | English phrase within Mandarin | 1.92 s | 3.68 s |
 
-以下使用同一条固定例句，分别启动新进程。不同次生成的音频时长略有变化，数字仅供参考。
+The [sample sentences](../Sources/Speech.swift) and [test fixtures](../Tests/Fixture.swift) are fixed. Timing starts when text enters the speech queue and ends when the full WAV can be decoded. It excludes warm-up, capture, recognition, waiting for a bubble to settle and audio output startup. System load and generated audio length affect results.
 
-| 测试 | 后台准备 | 首句等待 | 应用和进程合计峰值 |
-| --- | ---: | ---: | ---: |
-| 按需合成 | 无 | 7.04 秒到完整 WAV | 3.82 GiB |
-| 预热后合成 | 5.29 秒 | 1.89 秒到完整 WAV | 3.82 GiB |
-| 预热后实际播放 | 5.33 秒 | 2.44 秒到播放器启动 | 3.77 GiB |
+### Cold start and warm-up
 
-前两行各连续生成四次，峰值包含四次合成。最后一行播放一次。等待期间应用和模型合计约 2.81 GiB，提前释放后约 36 MiB。使用 macOS 的物理内存占用指标取样。连续合成时曾出现整机内存压力警告。计时不包含用户授权、屏幕捕获、文字识别或扬声器实际出声的延迟。若首句在就绪前到来，还要等待剩余的准备时间。
+A separate comparison used a fresh process for each row and the same Mandarin sentence. The first two rows include four consecutive syntheses in the peak memory measurement. The playback row covers one utterance.
 
-## 可选诊断
+| Test | Background warm-up | First request | Combined peak memory |
+| --- | ---: | --- | ---: |
+| Load on demand | None | 7.04 s to complete WAV | 3.82 GiB |
+| Warm up first | 5.29 s | 1.89 s to complete WAV | 3.82 GiB |
+| Warm up and play | 5.33 s | 2.44 s to player start | 3.77 GiB |
 
-使用构建脚本打印的应用路径替换下方示例路径。以下诊断只处理固定例句，不开启读屏。一次运行一条，避免重复加载模型。
+The app and worker used about 2.81 GiB while ready and about 36 MiB after releasing the model, measured using macOS physical memory footprint. Repeated synthesis triggered a memory pressure warning during testing. These timings exclude user permission prompts, capture, recognition and the delay between player startup and audible sound. A reply that arrives early also waits for any remaining warm-up.
+
+## Optional diagnostics
+
+Replace the path with the one printed by the build script. Run one command at a time to avoid loading multiple copies of the model. Each command uses a fixed sample with screen capture off.
 
 ```bash
 app=".runtime/builds/Voice.XXXXXX/Skydive Voice.app"
 "$app/Contents/MacOS/SkydiveVoice" --check-qwen
 ```
 
-| 参数 | 行为 |
+| Flag | What it does |
 | --- | --- |
-| `--check-qwen` | 直接合成四次，计时到完整 WAV，不播放 |
-| `--check-preload` | 先静默预热，再合成四次，分开报告准备与合成时间，不播放 |
-| `--listen-preloaded` | 先开启 Serena，等待就绪再朗读一次，报告播放器启动时间 |
-| `--listen-serena` | 开启 Serena 后马上提交例句，等待时间包含尚未完成的预热 |
-| `--listen-system` | 用系统语音试听一次 |
+| `--check-qwen` | Synthesizes four times on demand and reports time to complete WAVs without playback. |
+| `--check-preload` | Warms up silently, then measures four syntheses separately from warm-up. |
+| `--listen-preloaded` | Waits for Serena to be ready, plays one sample and reports player startup time. |
+| `--listen-serena` | Queues the sample immediately, including remaining warm-up in the wait. |
+| `--listen-system` | Plays one sample with a built-in voice. |
